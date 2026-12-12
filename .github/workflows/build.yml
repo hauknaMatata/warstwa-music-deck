@@ -88,4 +88,4 @@ jobs:
             dist-ci/installer/Warstwa_Music_Deck_Setup.exe
             dist-ci/Warstwa Music Deck.exe
             dist-ci/*.png
-            installer/art/*.bmp
+            installer/art/*
