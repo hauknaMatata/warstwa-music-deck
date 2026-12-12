@@ -19,7 +19,6 @@
 #define TFT_BLK  4
 
 const int KEY[3] = {25, 33, 26};          // poprzedni (25), play/pauza (33), nastepny (26) - tak jak przylutowane
-const int KEY_GND = 27;                   // dodatkowa "masa" (stale 0 V) - tu druga nozka przycisku poprzedni
 const char KEYCODE[3] = {'A', 'B', 'C'};  // poprzedni, play/pauza, nastepny
 const uint32_t BAUD = 2000000;          // to samo w app-rs/src/device.rs
 const int CHUNK = 1024;                   // pikseli na kawalek, tak samo jak CHUNK w device.py
@@ -293,8 +292,6 @@ void setup() {
   Serial.setRxBufferSize(4096);
   Serial.begin(BAUD);
   Serial.setTimeout(50);
-  pinMode(KEY_GND, OUTPUT);
-  digitalWrite(KEY_GND, LOW);
   for (int i = 0; i < 3; i++) pinMode(KEY[i], INPUT_PULLUP);
   pinMode(TFT_BLK, OUTPUT);
   digitalWrite(TFT_BLK, HIGH);
