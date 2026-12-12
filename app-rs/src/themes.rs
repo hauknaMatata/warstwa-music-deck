@@ -27,9 +27,9 @@ pub fn texts(l: Lang) -> Texts {
 }
 
 /// (klucz w ustawieniach, nazwa PL, nazwa EN)
-pub const THEMES: [(&str, &str, &str); 5] = [
-    ("skull", "Czaszka", "Skull"), ("neon", "Neon", "Neon"), ("minimal", "Minimal", "Minimal"),
-    ("retro", "Retro", "Retro"), ("vinyl", "Winyl", "Vinyl"),
+pub const THEMES: [(&str, &str, &str); 6] = [
+    ("skull", "Czaszka", "Skull"), ("neon", "Neon", "Neon"), ("retro", "Retro", "Retro"),
+    ("vinyl", "Winyl", "Vinyl"), ("minimal", "Minimal biały", "Minimal white"), ("minimal_dark", "Minimal czarny", "Minimal black"),
 ];
 pub const DEFAULT: &str = "skull";
 
@@ -62,7 +62,8 @@ pub fn animated(theme: &str) -> bool { theme == "vinyl" }
 pub fn render(theme: &str, st: Option<&Track>, lang: Lang, anim: &Anim) -> Canvas {
     match theme {
         "neon" => neon(st, lang),
-        "minimal" => minimal(st, lang),
+        "minimal" => minimal(st, lang, false),
+        "minimal_dark" => minimal(st, lang, true),
         "retro" => retro(st, lang),
         "vinyl" => vinyl(st, lang, anim),
         _ => skull(st, lang),
@@ -190,8 +191,12 @@ fn neon(st: Option<&Track>, lang: Lang) -> Canvas {
 }
 
 // ---------------- 3. MINIMAL ----------------
-fn minimal(st: Option<&Track>, lang: Lang) -> Canvas {
-    let (bg, ink, grey, line): (Rgb, Rgb, Rgb, Rgb) = ((244, 242, 237), (22, 22, 24), (120, 120, 126), (210, 208, 202));
+fn minimal(st: Option<&Track>, lang: Lang, dark: bool) -> Canvas {
+    let (bg, ink, grey, line): (Rgb, Rgb, Rgb, Rgb) = if dark {
+        ((0, 0, 0), (240, 240, 242), (130, 130, 136), (48, 48, 52))
+    } else {
+        ((255, 255, 255), (16, 16, 18), (120, 120, 126), (222, 222, 226))
+    };
     let mut c = Canvas::new(bg);
     let tx = texts(lang);
     let (b, r) = ("segoeuib.ttf", "segoeui.ttf");
