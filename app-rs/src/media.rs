@@ -53,8 +53,8 @@ impl NowPlaying {
         let sessions = self.mgr.GetSessions().ok()?;
         let s = sessions.into_iter().find(is_playing).or_else(|| self.mgr.GetCurrentSession().ok())?;
         let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
-        let title: String = props.Title().map(|h| h.to_string()).unwrap_or_default().chars().take(200).collect();
-        let artist_full = props.Artist().map(|h| h.to_string()).unwrap_or_default();
+        let title: String = props.Title().map(|h| h.to_string_lossy()).unwrap_or_default().chars().take(200).collect();
+        let artist_full = props.Artist().map(|h| h.to_string_lossy()).unwrap_or_default();
         let artist: String = artist_full.split(" — ").next().unwrap_or("").chars().take(200).collect();  // Apple Music: "wykonawca — album"
         let playing = is_playing(&s);
         let tl = s.GetTimelineProperties().ok()?;
