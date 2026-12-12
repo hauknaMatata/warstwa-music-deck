@@ -225,17 +225,77 @@ fn single_instance() -> bool {
     }
 }
 
-/// Grafiki kreatora instalacji (Inno Setup): duza 164x314 i mala 55x55, BMP.
+// ---- logo Warstwa (jak na warstwa.online): trzy paski, dolny kobaltowy ----
+const W_LIGHT: [u8; 3] = [0xec, 0xed, 0xe8];
+const W_DARK: [u8; 3] = [0x1f, 0x23, 0x28];
+const W_COBALT: [u8; 3] = [0x27, 0x41, 0xc9];
+
+/// Zaokraglony prostokat z wygladzaniem (4x4 probki na piksel).
+fn rrect(img: &mut image::RgbImage, x: f32, y: f32, w: f32, h: f32, r: f32, c: [u8; 3]) {
+    let inside = |px: f32, py: f32| {
+        let qx = if px < x + r { x + r - px } else if px > x + w - r { px - (x + w - r) } else { 0.0 };
+        let qy = if py < y + r { y + r - py } else if py > y + h - r { py - (y + h - r) } else { 0.0 };
+        px >= x && px <= x + w && py >= y && py <= y + h && qx * qx + qy * qy <= r * r
+    };
+    for py in (y.floor() as i64).max(0)..((y + h).ceil() as i64).min(img.height() as i64) {
+        for px in (x.floor() as i64).max(0)..((x + w).ceil() as i64).min(img.width() as i64) {
+            let n = (0..16).filter(|k| inside(px as f32 + (k % 4) as f32 / 4.0 + 0.125, py as f32 + (k / 4) as f32 / 4.0 + 0.125)).count();
+            if n == 0 { continue; }
+            let a = n as f32 / 16.0;
+            let p = img.get_pixel_mut(px as u32, py as u32);
+            for ch in 0..3 { p.0[ch] = (p.0[ch] as f32 * (1.0 - a) + c[ch] as f32 * a).round() as u8; }
+        }
+    }
+}
+
+/// Znak Warstwa (viewBox 24x20) w punkcie (x, y), skala s.
+fn warstwa_mark(img: &mut image::RgbImage, x: f32, y: f32, s: f32, light: [u8; 3]) {
+    rrect(img, x + 6.0 * s, y, 12.0 * s, 5.0 * s, 1.5 * s, light);
+    rrect(img, x + 3.0 * s, y + 7.5 * s, 18.0 * s, 5.0 * s, 1.5 * s, light);
+    rrect(img, x, y + 15.0 * s, 24.0 * s, 5.0 * s, 1.5 * s, W_COBALT);
+}
+
+/// Ikona Warstwa (jak favicon strony): ciemny kwadrat z paskami.
+fn warstwa_icon(size: u32) -> image::RgbaImage {
+    let k = size as f32 / 32.0;
+    let mut img = image::RgbImage::from_pixel(size, size, image::Rgb([255, 255, 255]));
+    rrect(&mut img, 0.0, 0.0, 32.0 * k, 32.0 * k, 7.0 * k, W_DARK);
+    warstwa_mark(&mut img, 4.0 * k, 7.0 * k, k, W_LIGHT);
+    // biale tlo poza zaokragleniem -> przezroczyste
+    let mut mask = image::RgbImage::new(size, size);
+    rrect(&mut mask, 0.0, 0.0, 32.0 * k, 32.0 * k, 7.0 * k, [255, 255, 255]);
+    image::RgbaImage::from_fn(size, size, |x, y| {
+        let p = img.get_pixel(x, y).0;
+        image::Rgba([p[0], p[1], p[2], mask.get_pixel(x, y).0[0]])
+    })
+}
+
+/// Grafiki kreatora instalacji (Inno Setup): duza 164x314, mala 55x55 (BMP) i ikona instalatora.
 fn installer_art(dir: &str) {
-    let mut c = render::Canvas::new((12, 9, 18));
-    c.graphic(graphics::SKULL, 148.0, 92.0, 5.0, (255, 46, 151));
-    c.text(148.0, 178.0, "WARSTWA", render::t("impact.ttf", 34.0), (240, 236, 248), "mm");
-    c.text(148.0, 208.0, "music deck", render::t("segoeui.ttf", 18.0), (255, 46, 151), "mm");
-    let mut big = image::RgbImage::from_pixel(164, 314, image::Rgb([12, 9, 18]));
-    image::imageops::replace(&mut big, &image::imageops::crop_imm(&c.to_rgb(), 66, 0, 164, 240).to_image(), 0, 30);
+    let bg = image::Rgb(W_LIGHT);
+    let mut c = render::Canvas::new((W_LIGHT[0], W_LIGHT[1], W_LIGHT[2]));
+    c.text(148.0, 150.0, "warstwa", render::t("segoeuisl.ttf", 38.0), (W_DARK[0], W_DARK[1], W_DARK[2]), "mm");
+    c.text(148.0, 184.0, "music deck", render::t("segoeui.ttf", 17.0), (W_COBALT[0], W_COBALT[1], W_COBALT[2]), "mm");
+    let mut big = image::RgbImage::from_pixel(164, 314, bg);
+    image::imageops::replace(&mut big, &image::imageops::crop_imm(&c.to_rgb(), 66, 0, 164, 240).to_image(), 0, 60);
+    warstwa_mark(&mut big, 82.0 - 48.0, 96.0, 4.0, W_DARK);
     big.save(format!("{dir}/wizard.bmp")).expect("wizard.bmp");
-    image::imageops::resize(&logo_image(), 55, 55, image::imageops::FilterType::Lanczos3)
-        .save(format!("{dir}/wizard_small.bmp")).expect("wizard_small.bmp");
+
+    let small = warstwa_icon(55);
+    let mut sm = image::RgbImage::from_pixel(55, 55, image::Rgb([255, 255, 255]));
+    for (x, y, p) in small.enumerate_pixels() {
+        let a = p.0[3] as f32 / 255.0;
+        let q = sm.get_pixel_mut(x, y);
+        for ch in 0..3 { q.0[ch] = (p.0[ch] as f32 * a + q.0[ch] as f32 * (1.0 - a)) as u8; }
+    }
+    sm.save(format!("{dir}/wizard_small.bmp")).expect("wizard_small.bmp");
+
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
+    let frames: Vec<IcoFrame> = [256u32, 48, 32, 16].iter().map(|&n| {
+        IcoFrame::as_png(warstwa_icon(n).as_raw(), n, n, image::ExtendedColorType::Rgba8).expect("ico")
+    }).collect();
+    let f = std::fs::File::create(format!("{dir}/warstwa.ico")).expect("warstwa.ico");
+    IcoEncoder::new(f).encode_images(&frames).expect("warstwa.ico");
 }
 
 // ---------------- podglad motywow (bez decka) ----------------
