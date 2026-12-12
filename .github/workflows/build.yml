@@ -62,6 +62,28 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
+      - name: Paczka MSIX (Sklep Microsoft)
+        shell: pwsh
+        env:
+          MSIX_NAME: ${{ vars.MSIX_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY: ${{ vars.MSIX_PUBLISHER_DISPLAY }}
+        run: |
+          # dane z Partner Center (zmienne repo); bez nich paczka testowa
+          $ver = (Select-String -Path app-rs\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $name = if ($env:MSIX_NAME) { $env:MSIX_NAME } else { 'Warstwa.MusicDeck.Test' }
+          $pub = if ($env:MSIX_PUBLISHER) { $env:MSIX_PUBLISHER } else { 'CN=WarstwaTest' }
+          $pubd = if ($env:MSIX_PUBLISHER_DISPLAY) { $env:MSIX_PUBLISHER_DISPLAY } else { 'Warstwa' }
+          $d = 'dist-ci\msix'
+          New-Item -ItemType Directory -Force "$d\Assets" | Out-Null
+          Copy-Item "dist-ci\Warstwa Music Deck.exe" "$d\WarstwaMusicDeck.exe"
+          Copy-Item installer\art\store\*.png "$d\Assets\"
+          $m = (Get-Content installer\msix\AppxManifest.xml -Raw).Replace('$NAME$', $name).Replace('$PUBLISHER$', $pub)
+          $m = $m.Replace('$PUBLISHER_DISPLAY$', $pubd).Replace('$VERSION$', "$ver.0")
+          Set-Content "$d\AppxManifest.xml" $m -Encoding utf8
+          $mk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $mk.FullName pack /d $d /p "dist-ci\Warstwa_Music_Deck_$ver.msix" /o
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Instalator
         shell: pwsh
         run: |
@@ -93,4 +115,5 @@ jobs:
             dist-ci/installer/Warstwa_Music_Deck_Setup.exe
             dist-ci/Warstwa Music Deck.exe
             dist-ci/*.png
+            dist-ci/*.msix
             installer/art/*

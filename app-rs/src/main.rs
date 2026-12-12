@@ -188,13 +188,46 @@ fn autostart_cmd() -> String {
     format!("\"{}\" --tray", exe())
 }
 
+/// Czy apka dziala jako paczka MSIX (wersja ze Sklepu Microsoft).
+fn packaged() -> bool {
+    use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    let mut len = 0u32;
+    unsafe { GetCurrentPackageFullName(&mut len, None) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+/// W paczce MSIX autostart idzie przez "zadanie startowe" z manifestu (wpis w Run nie dziala).
+const STARTUP_TASK: &str = "WarstwaStartup";
+
+fn startup_task() -> Option<windows::ApplicationModel::StartupTask> {
+    windows::ApplicationModel::StartupTask::GetAsync(&windows::core::HSTRING::from(STARTUP_TASK)).ok()?.join().ok()
+}
+
+/// Uruchomiona przez Windows przy starcie (MSIX) - wtedy startujemy schowani.
+fn launched_at_startup() -> bool {
+    use windows::ApplicationModel::Activation::ActivationKind;
+    packaged() && windows::ApplicationModel::AppInstance::GetActivatedEventArgs()
+        .and_then(|a| a.Kind()).map(|k| k == ActivationKind::StartupTask).unwrap_or(false)
+}
+
 pub fn autostart_enabled() -> bool {
+    if packaged() {
+        use windows::ApplicationModel::StartupTaskState as S;
+        return startup_task().and_then(|t| t.State().ok())
+            .map(|s| s == S::Enabled || s == S::EnabledByPolicy).unwrap_or(false);
+    }
     let hk = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     hk.open_subkey(RUN_KEY).and_then(|k| k.get_value::<String, _>(RUN_NAME))
         .map(|v| v == autostart_cmd()).unwrap_or(false)
 }
 
 pub fn set_autostart(on: bool) {
+    if packaged() {
+        if let Some(t) = startup_task() {
+            let _ = if on { t.RequestEnableAsync().and_then(|op| op.join()).map(|_| ()) } else { t.Disable() };
+        }
+        return;
+    }
     let hk = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     if let Ok(k) = hk.open_subkey_with_flags(RUN_KEY, winreg::enums::KEY_SET_VALUE) {
         let _ = if on { k.set_value(RUN_NAME, &autostart_cmd()) } else { k.delete_value(RUN_NAME) };
@@ -299,6 +332,17 @@ fn installer_art(dir: &str) {
     }).collect();
     let f = std::fs::File::create(format!("{dir}/warstwa.ico")).expect("warstwa.ico");
     IcoEncoder::new(f).encode_images(&frames).expect("warstwa.ico");
+
+    // ikony paczki MSIX (Sklep Microsoft)
+    let store = format!("{dir}/store");
+    std::fs::create_dir_all(&store).expect("store");
+    for (name, size, icon) in [("Square44x44Logo", 44u32, 44u32), ("StoreLogo", 50, 50), ("Square150x150Logo", 150, 110),
+                               ("Square44x44Logo.targetsize-256_altform-unplated", 256, 256)] {
+        let mut img = image::RgbaImage::new(size, size);
+        let off = ((size - icon) / 2) as i64;
+        image::imageops::replace(&mut img, &warstwa_icon(icon), off, off);
+        img.save(format!("{store}/{name}.png")).expect("ikona sklepu");
+    }
 }
 
 // ---------------- podglad motywow (bez decka) ----------------
@@ -348,7 +392,7 @@ fn main() {
             .with_resizable(false).with_maximize_button(false).with_icon(icon),
         ..Default::default()
     };
-    let hidden = args.iter().any(|a| a == "--tray");
+    let hidden = args.iter().any(|a| a == "--tray") || launched_at_startup();
     let st = state.clone();
     if let Err(e) = eframe::run_native(gui::TITLE, options, Box::new(move |cc| Ok(Box::new(gui::App::new(cc, st, hidden))))) {
         log(&format!("okno: {e}"));
