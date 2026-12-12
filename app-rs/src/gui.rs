@@ -16,12 +16,21 @@ use crate::{State, Status};
 pub const TITLE: &str = "Warstwa Music Deck";
 pub const SIZE: [f32; 2] = [920.0, 600.0];
 
-const BG: Color32 = Color32::from_rgb(12, 9, 18);
-const PANEL: Color32 = Color32::from_rgb(22, 17, 32);
-const BORDER: Color32 = Color32::from_rgb(48, 38, 66);
-const PINK: Color32 = Color32::from_rgb(255, 46, 151);
-const TEXT: Color32 = Color32::from_rgb(240, 236, 248);
-const MUTED: Color32 = Color32::from_rgb(150, 140, 170);
+/// Kolory wygladu: ciemny (czern + niebieski) albo jasny (biel + niebieski), niebieski jak warstwa.online.
+#[derive(Clone, Copy)]
+struct Pal { bg: Color32, panel: Color32, hover: Color32, border: Color32, text: Color32, muted: Color32, accent: Color32 }
+
+const DARK: Pal = Pal {
+    bg: Color32::from_rgb(8, 9, 12), panel: Color32::from_rgb(18, 20, 26), hover: Color32::from_rgb(26, 29, 38),
+    border: Color32::from_rgb(38, 42, 54), text: Color32::from_rgb(236, 237, 232), muted: Color32::from_rgb(138, 144, 160),
+    accent: Color32::from_rgb(74, 102, 240),
+};
+const LIGHT: Pal = Pal {
+    bg: Color32::from_rgb(244, 245, 247), panel: Color32::WHITE, hover: Color32::from_rgb(236, 239, 250),
+    border: Color32::from_rgb(222, 225, 232), text: Color32::from_rgb(31, 35, 40), muted: Color32::from_rgb(107, 114, 128),
+    accent: Color32::from_rgb(39, 65, 201),
+};
+const TEXT: Color32 = Color32::from_rgb(236, 237, 232);   // tylko do mierzenia tekstu
 const GREEN: Color32 = Color32::from_rgb(52, 211, 153);
 const AMBER: Color32 = Color32::from_rgb(251, 191, 36);
 const RED: Color32 = Color32::from_rgb(248, 80, 80);
@@ -82,7 +91,10 @@ pub struct App {
     logo: TextureHandle,
     preview: TextureHandle,
     cards: Vec<TextureHandle>,
-    preview_key: (u64, String, Lang),
+    preview_key: (u64, String, Lang, themes::Anim),
+    anim: themes::Anim,
+    anim_at: Instant,
+    animating: bool,
     cards_key: (u64, Lang),
     cards_at: Instant,
     autostart: bool,
@@ -126,7 +138,10 @@ impl App {
             },
             preview: texture(&ctx, "preview", &black),
             cards: THEMES.iter().map(|(k, _, _)| texture(&ctx, k, &black)).collect(),
-            preview_key: (u64::MAX, String::new(), Lang::Pl),
+            preview_key: (u64::MAX, String::new(), Lang::Pl, themes::Anim::default()),
+            anim: themes::Anim::default(),
+            anim_at: Instant::now(),
+            animating: false,
             cards_key: (u64::MAX, Lang::Pl),
             cards_at: Instant::now() - Duration::from_secs(10),
             autostart: crate::autostart_enabled(),
@@ -140,9 +155,12 @@ impl App {
             let s = self.state.lock().unwrap();
             (s.track_ver, s.settings.theme.clone(), s.settings.lang, s.track.clone())
         };
-        let key = (ver, theme.clone(), lang);
+        let playing = track.as_ref().map(|t| t.playing).unwrap_or(false);
+        self.animating = self.anim.step(playing, self.anim_at.elapsed().as_secs_f32()) && themes::animated(&theme);
+        self.anim_at = Instant::now();
+        let key = (ver, theme.clone(), lang, if themes::animated(&theme) { self.anim } else { themes::Anim::default() });
         if key != self.preview_key {
-            self.preview.set(rgb(&themes::render(&theme, track.as_ref(), lang).to_rgb()), TextureOptions::LINEAR);
+            self.preview.set(rgb(&themes::render(&theme, track.as_ref(), lang, &self.anim).to_rgb()), TextureOptions::LINEAR);
             self.preview_key = key;
         }
         // karty: aktualny utwor (albo przykladowy), nie czesciej niz co 2 s
@@ -150,7 +168,7 @@ impl App {
         if ckey != self.cards_key && (self.cards_at.elapsed() > Duration::from_secs(2) || ckey.1 != self.cards_key.1) {
             let t = track.filter(|t| !t.title.is_empty()).unwrap_or_else(crate::demo_track);
             for (tex, (k, _, _)) in self.cards.iter_mut().zip(THEMES.iter()) {
-                tex.set(rgb(&themes::render(k, Some(&t), lang).to_rgb()), TextureOptions::LINEAR);
+                tex.set(rgb(&themes::render(k, Some(&t), lang, &themes::Anim::on()).to_rgb()), TextureOptions::LINEAR);
             }
             self.cards_key = ckey;
             self.cards_at = Instant::now();
@@ -177,8 +195,24 @@ fn show(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-fn label(p: &egui::Painter, x: f32, y: f32, s: &str) {
-    p.text(pos2(x, y), Align2::LEFT_TOP, s, font("bold", 12.0), MUTED);
+fn label(p: &egui::Painter, x: f32, y: f32, s: &str, c: Color32) {
+    p.text(pos2(x, y), Align2::LEFT_TOP, s, font("bold", 12.0), c);
+}
+
+/// Przelacznik z dwoch opcji (jezyk, wyglad). Zwraca indeks kliknietej opcji.
+fn segmented(ui: &egui::Ui, p: &egui::Painter, pal: &Pal, rect: Rect, id: &str, opts: [&str; 2], sel: usize) -> Option<usize> {
+    p.rect_filled(rect, 12.0, pal.panel);
+    p.rect_stroke(rect, 12.0, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+    let hw = rect.width() / 2.0;
+    let mut clicked = None;
+    for (i, name) in opts.iter().enumerate() {
+        let half = Rect::from_min_size(rect.min + vec2(i as f32 * hw, 0.0), vec2(hw, rect.height())).shrink(4.0);
+        let resp = ui.interact(half, Id::new((id, i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        if i == sel { p.rect_filled(half, 9.0, pal.accent); } else if resp.hovered() { p.rect_filled(half, 9.0, pal.hover); }
+        p.text(half.center(), Align2::CENTER_CENTER, *name, font("bold", 14.0), if i == sel { Color32::WHITE } else { pal.muted });
+        if resp.clicked() { clicked = Some(i); }
+    }
+    clicked
 }
 
 impl eframe::App for App {
@@ -192,23 +226,24 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
-        ctx.request_repaint_after(Duration::from_millis(250));
         self.refresh();
+        ctx.request_repaint_after(Duration::from_millis(if self.animating { 40 } else { 250 }));
 
-        let (status, theme, lang) = {
+        let (status, theme, lang, light) = {
             let s = self.state.lock().unwrap();
-            (s.status.clone(), s.settings.theme.clone(), s.settings.lang)
+            (s.status.clone(), s.settings.theme.clone(), s.settings.lang, s.settings.light)
         };
+        let pal = if light { LIGHT } else { DARK };
         let o = ui.max_rect().min;
         let at = |x: f32, y: f32| o + vec2(x, y);
         let p = ui.painter().clone();
-        p.rect_filled(ui.max_rect(), 0.0, BG);
+        p.rect_filled(ui.max_rect(), 0.0, pal.bg);
+        let card_stroke = Stroke::new(1.0, pal.border);
 
         // ---- naglowek ----
-        egui::Image::from_texture(&self.logo)
-            .paint_at(ui, Rect::from_min_size(at(24.0, 16.0), vec2(40.0, 40.0)));
-        let r = p.text(at(76.0, 36.0), Align2::LEFT_CENTER, "WARSTWA", font("black", 24.0), TEXT);
-        p.text(pos2(r.right() + 10.0, r.center().y + 2.0), Align2::LEFT_CENTER, "music deck", FontId::proportional(16.0), PINK);
+        egui::Image::from_texture(&self.logo).paint_at(ui, Rect::from_min_size(at(24.0, 16.0), vec2(40.0, 40.0)));
+        let r = p.text(at(76.0, 36.0), Align2::LEFT_CENTER, "WARSTWA", font("black", 24.0), pal.text);
+        p.text(pos2(r.right() + 10.0, r.center().y + 2.0), Align2::LEFT_CENTER, "music deck", FontId::proportional(16.0), pal.accent);
 
         let (dot, st) = match &status {
             Status::Searching => (AMBER, tr(lang, "Szukam decka…", "Looking for deck…").to_string()),
@@ -218,20 +253,20 @@ impl eframe::App for App {
         let sf = FontId::proportional(14.0);
         let tw = p.layout_no_wrap(st.clone(), sf.clone(), TEXT).size().x;
         let pill = Rect::from_min_size(at(SIZE[0] - 24.0 - tw - 44.0, 18.0), vec2(tw + 44.0, 36.0));
-        p.rect_filled(pill, 18.0, PANEL);
-        p.rect_stroke(pill, 18.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-        p.circle_filled(pos2(pill.left() + 20.0, pill.center().y), 5.0, dot);
+        p.rect_filled(pill, 18.0, pal.panel);
+        p.rect_stroke(pill, 18.0, card_stroke, StrokeKind::Inside);
         p.circle_filled(pos2(pill.left() + 20.0, pill.center().y), 9.0, dot.gamma_multiply(0.2));
-        p.text(pos2(pill.left() + 34.0, pill.center().y), Align2::LEFT_CENTER, st, sf, TEXT);
+        p.circle_filled(pos2(pill.left() + 20.0, pill.center().y), 5.0, dot);
+        p.text(pos2(pill.left() + 34.0, pill.center().y), Align2::LEFT_CENTER, st, sf, pal.text);
 
         // ---- podglad decka ----
         let card = Rect::from_min_size(at(24.0, 76.0), vec2(460.0, 476.0));
-        p.rect_filled(card, 18.0, PANEL);
-        p.rect_stroke(card, 18.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-        label(&p, card.left() + 22.0, card.top() + 18.0, tr(lang, "NA EKRANIE DECKA", "ON THE DECK SCREEN"));
+        p.rect_filled(card, 18.0, pal.panel);
+        p.rect_stroke(card, 18.0, card_stroke, StrokeKind::Inside);
+        label(&p, card.left() + 22.0, card.top() + 18.0, tr(lang, "NA EKRANIE DECKA", "ON THE DECK SCREEN"), pal.muted);
         let scr = Rect::from_min_size(pos2(card.left() + 23.0, card.top() + 46.0), vec2(414.0, 336.0));
-        p.rect_filled(scr.expand(8.0), 16.0, Color32::BLACK);
-        p.rect_stroke(scr.expand(8.0), 16.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+        p.rect_filled(scr.expand(8.0), 16.0, Color32::from_rgb(10, 10, 12));
+        p.rect_stroke(scr.expand(8.0), 16.0, Stroke::new(1.0, Color32::from_rgb(40, 42, 50)), StrokeKind::Inside);
         egui::Image::from_texture(&self.preview).corner_radius(8.0).paint_at(ui, scr);
 
         let track = self.state.lock().unwrap().track.clone();
@@ -242,52 +277,53 @@ impl eframe::App for App {
         };
         let tf = font("bold", 18.0);
         let af = FontId::proportional(14.0);
-        p.text(pos2(card.left() + 22.0, scr.bottom() + 24.0), Align2::LEFT_TOP, fit(&p, &title, &tf, 416.0), tf, TEXT);
-        p.text(pos2(card.left() + 22.0, scr.bottom() + 48.0), Align2::LEFT_TOP, fit(&p, &artist, &af, 416.0), af, MUTED);
+        p.text(pos2(card.left() + 22.0, scr.bottom() + 24.0), Align2::LEFT_TOP, fit(&p, &title, &tf, 416.0), tf, pal.text);
+        p.text(pos2(card.left() + 22.0, scr.bottom() + 48.0), Align2::LEFT_TOP, fit(&p, &artist, &af, 416.0), af, pal.muted);
 
         // ---- motywy ----
         let x0 = 508.0;
-        label(&p, o.x + x0, o.y + 80.0, tr(lang, "MOTYW", "THEME"));
+        label(&p, o.x + x0, o.y + 80.0, tr(lang, "MOTYW EKRANU", "SCREEN THEME"), pal.muted);
         let (cw, th) = (120.0, 97.0);
         for (i, (k, pl, en)) in THEMES.iter().enumerate() {
             let r = Rect::from_min_size(at(x0 + (i % 3) as f32 * (cw + 14.0), 104.0 + (i / 3) as f32 * 142.0), vec2(cw, th + 32.0));
             let resp = ui.interact(r, Id::new(("theme", *k)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             let sel = theme == *k;
-            p.rect_filled(r, 12.0, PANEL);
+            p.rect_filled(r, 12.0, if resp.hovered() && !sel { pal.hover } else { pal.panel });
             egui::Image::from_texture(&self.cards[i])
                 .corner_radius(CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 })
                 .paint_at(ui, Rect::from_min_size(r.min, vec2(cw, th)));
-            let border = if sel { Stroke::new(2.0, PINK) } else if resp.hovered() { Stroke::new(1.5, MUTED) } else { Stroke::new(1.0, BORDER) };
+            let border = if sel { Stroke::new(2.0, pal.accent) } else if resp.hovered() { Stroke::new(1.5, pal.muted) } else { card_stroke };
             p.rect_stroke(r, 12.0, border, StrokeKind::Inside);
             let name = if lang == Lang::Pl { *pl } else { *en };
             p.text(pos2(r.center().x, r.bottom() - 16.0), Align2::CENTER_CENTER, name,
-                   if sel { font("bold", 14.0) } else { FontId::proportional(14.0) }, if sel { PINK } else { TEXT });
+                   if sel { font("bold", 14.0) } else { FontId::proportional(14.0) }, if sel { pal.accent } else { pal.text });
             if resp.clicked() { crate::set_theme(&self.state, k); }
         }
 
-        // ---- jezyk ----
-        label(&p, o.x + x0, o.y + 394.0, tr(lang, "JĘZYK", "LANGUAGE"));
-        let seg = Rect::from_min_size(at(x0, 418.0), vec2(388.0, 44.0));
-        p.rect_filled(seg, 12.0, PANEL);
-        p.rect_stroke(seg, 12.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-        for (i, (l, name)) in [(Lang::Pl, "Polski"), (Lang::En, "English")].into_iter().enumerate() {
-            let half = Rect::from_min_size(seg.min + vec2(i as f32 * 194.0, 0.0), vec2(194.0, 44.0)).shrink(4.0);
-            let resp = ui.interact(half, Id::new(("lang", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            let sel = lang == l;
-            if sel { p.rect_filled(half, 9.0, PINK); } else if resp.hovered() { p.rect_filled(half, 9.0, BORDER); }
-            p.text(half.center(), Align2::CENTER_CENTER, name, font("bold", 14.0), if sel { Color32::WHITE } else { MUTED });
-            if resp.clicked() { crate::set_lang(&self.state, l, false); }
+        // ---- jezyk i wyglad ----
+        let half = 187.0;
+        label(&p, o.x + x0, o.y + 394.0, tr(lang, "JĘZYK", "LANGUAGE"), pal.muted);
+        label(&p, o.x + x0 + half + 14.0, o.y + 394.0, tr(lang, "WYGLĄD APKI", "APP LOOK"), pal.muted);
+        let lr = Rect::from_min_size(at(x0, 418.0), vec2(half, 44.0));
+        if let Some(i) = segmented(ui, &p, &pal, lr, "lang", ["Polski", "English"], if lang == Lang::Pl { 0 } else { 1 }) {
+            crate::set_lang(&self.state, if i == 0 { Lang::Pl } else { Lang::En }, false);
+        }
+        let ar = Rect::from_min_size(at(x0 + half + 14.0, 418.0), vec2(half, 44.0));
+        if let Some(i) = segmented(ui, &p, &pal, ar, "look", [tr(lang, "Ciemny", "Dark"), tr(lang, "Jasny", "Light")], light as usize) {
+            let mut s = self.state.lock().unwrap();
+            s.settings.light = i == 1;
+            s.settings.save();
         }
 
         // ---- autostart ----
         let row = Rect::from_min_size(at(x0, 478.0), vec2(388.0, 56.0));
         let resp = ui.interact(row, Id::new("autostart"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        p.rect_filled(row, 12.0, if resp.hovered() { Color32::from_rgb(28, 22, 40) } else { PANEL });
-        p.rect_stroke(row, 12.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+        p.rect_filled(row, 12.0, if resp.hovered() { pal.hover } else { pal.panel });
+        p.rect_stroke(row, 12.0, card_stroke, StrokeKind::Inside);
         p.text(pos2(row.left() + 18.0, row.center().y), Align2::LEFT_CENTER,
-               tr(lang, "Uruchamiaj razem z Windows", "Start with Windows"), FontId::proportional(15.0), TEXT);
+               tr(lang, "Uruchamiaj razem z Windows", "Start with Windows"), FontId::proportional(15.0), pal.text);
         let sw = Rect::from_center_size(pos2(row.right() - 40.0, row.center().y), vec2(44.0, 24.0));
-        p.rect_filled(sw, 12.0, if self.autostart { PINK } else { BORDER });
+        p.rect_filled(sw, 12.0, if self.autostart { pal.accent } else { pal.border });
         let kx = if self.autostart { sw.right() - 12.0 } else { sw.left() + 12.0 };
         p.circle_filled(pos2(kx, sw.center().y), 9.0, Color32::WHITE);
         if resp.clicked() {
@@ -299,9 +335,9 @@ impl eframe::App for App {
         p.text(at(24.0, 576.0), Align2::LEFT_CENTER,
                format!("v{} · {}", env!("CARGO_PKG_VERSION"),
                        tr(lang, "klawisze decka: poprzedni · pauza · następny", "deck keys: previous · pause · next")),
-               FontId::proportional(12.0), MUTED);
+               FontId::proportional(12.0), pal.muted);
         p.text(at(SIZE[0] - 24.0, 576.0), Align2::RIGHT_CENTER,
                tr(lang, "Zamknięcie okna chowa apkę obok zegara", "Closing the window keeps it next to the clock"),
-               FontId::proportional(12.0), MUTED);
+               FontId::proportional(12.0), pal.muted);
     }
 }

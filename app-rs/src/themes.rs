@@ -33,12 +33,33 @@ pub const THEMES: [(&str, &str, &str); 5] = [
 ];
 pub const DEFAULT: &str = "skull";
 
-pub fn render(theme: &str, st: Option<&Track>, lang: Lang) -> Canvas {
+/// Stan animacji (na razie tylko winyl): kat plyty i polozenie ramienia 0 = podporka, 1 = na plycie.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Anim { pub angle: f32, pub arm: f32 }
+
+impl Anim {
+    /// Ramie na plycie - do podgladow motywu.
+    pub fn on() -> Anim { Anim { angle: 0.0, arm: 1.0 } }
+
+    /// Przesuwa animacje o dt sekund. Zwraca true, gdy obraz sie jeszcze zmienia.
+    pub fn step(&mut self, playing: bool, dt: f32) -> bool {
+        let dt = dt.clamp(0.0, 0.5);
+        let target = if playing { 1.0 } else { 0.0 };
+        self.arm += (target - self.arm).clamp(-dt * 1.5, dt * 1.5);
+        if playing { self.angle = (self.angle + dt * 120.0) % 360.0; }
+        playing || self.arm != target
+    }
+}
+
+/// Czy motyw ma animacje (wtedy klatki wysylamy czesciej).
+pub fn animated(theme: &str) -> bool { theme == "vinyl" }
+
+pub fn render(theme: &str, st: Option<&Track>, lang: Lang, anim: &Anim) -> Canvas {
     match theme {
         "neon" => neon(st, lang),
         "minimal" => minimal(st, lang),
         "retro" => retro(st, lang),
-        "vinyl" => vinyl(st, lang),
+        "vinyl" => vinyl(st, lang, anim),
         _ => skull(st, lang),
     }
 }
@@ -279,41 +300,88 @@ fn luma(p: [u8; 3]) -> u8 {
 }
 
 // ---------------- 5. WINYL ----------------
-fn vinyl(st: Option<&Track>, lang: Lang) -> Canvas {
+/// Obrot kwadratowego obrazka o deg stopni wokol srodka (dwuliniowo).
+fn rotate(img: &RgbImage, deg: f32) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let (cx, cy) = ((w as f32 - 1.0) / 2.0, (h as f32 - 1.0) / 2.0);
+    RgbImage::from_fn(w, h, |x, y| {
+        let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+        let sx = (cx + dx * cs + dy * sn).clamp(0.0, w as f32 - 1.0);
+        let sy = (cy - dx * sn + dy * cs).clamp(0.0, h as f32 - 1.0);
+        let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
+        let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+        let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+        let px = |x: u32, y: u32, k: usize| img.get_pixel(x, y).0[k] as f32;
+        image::Rgb(std::array::from_fn(|k| {
+            let top = px(x0, y0, k) * (1.0 - fx) + px(x1, y0, k) * fx;
+            let bot = px(x0, y1, k) * (1.0 - fx) + px(x1, y1, k) * fx;
+            (top * (1.0 - fy) + bot * fy).round() as u8
+        }))
+    })
+}
+
+/// Naklejka bez okladki: pomaranczowa z kremowym paskiem, zeby bylo widac obrot.
+fn plain_label(size: u32, orange: Rgb, cream: Rgb) -> RgbImage {
+    let s = size as f32;
+    RgbImage::from_fn(size, size, |x, y| {
+        let (dx, dy) = (x as f32 - s / 2.0, y as f32 - s / 2.0);
+        let d = (dx * dx + dy * dy).sqrt();
+        let c = if (d > s * 0.38 && d < s * 0.42) || (dx.abs() < s * 0.06 && dy < -s * 0.12 && dy > -s * 0.34) { cream } else { orange };
+        image::Rgb([c.0, c.1, c.2])
+    })
+}
+
+fn vinyl(st: Option<&Track>, lang: Lang, anim: &Anim) -> Canvas {
     let (bg, disc_c, groove, cream, orange): (Rgb, Rgb, Rgb, Rgb, Rgb) =
         ((24, 18, 26), (8, 8, 10), (36, 34, 40), (240, 228, 205), (255, 120, 60));
     let mut c = Canvas::new(bg);
     let tx = texts(lang);
     let f = "impact.ttf";
-    let (cx, cy, r) = (92.0, 96.0, 82.0);
-    let disc = |c: &mut Canvas, label: Option<&RgbImage>| {
-        c.circle(cx, cy, r, disc_c);
-        let mut rr = r - 6.0;
-        while rr > 40.0 {
-            c.ring(cx, cy, rr, 0.5, groove);
-            rr -= 6.0;
-        }
-        let lr = 36.0;
-        match label {
-            Some(img) => c.paste(&fit_square(img, (2.0 * lr) as u32), (cx - lr) as i32, (cy - lr) as i32, true),
-            None => c.circle(cx, cy, lr, orange),
-        }
-        c.circle(cx, cy, 3.0, bg);
-        c.arc(cx, cy, r - 10.0, 200.0, 250.0, 2.0, (90, 88, 96));
+    let (cx, cy, r, lr) = (92.0, 96.0, 82.0, 36.0);
+
+    // plyta: rowki i odblask stoja, kreci sie naklejka
+    c.circle(cx, cy, r, disc_c);
+    let mut rr = r - 6.0;
+    while rr > 40.0 {
+        c.ring(cx, cy, rr, 0.5, groove);
+        rr -= 6.0;
+    }
+    let size = (2.0 * lr) as u32;
+    let label = match st.and_then(|s| s.cover.as_ref()) {
+        Some(img) => fit_square(img, size),
+        None => plain_label(size, orange, cream),
     };
+    c.paste(&rotate(&label, anim.angle), (cx - lr) as i32, (cy - lr) as i32, true);
+    c.circle(cx, cy, 3.0, bg);
+    c.arc(cx, cy, r - 10.0, 200.0, 250.0, 2.0, (90, 88, 96));
+
+    // ramie: obrot wokol osi (270, 20) miedzy podporka a rowkami przy krawedzi plyty
+    let (px, py, len) = (270.0f32, 20.0f32, 140.0f32);
+    let (rest, on) = (112.0f32, 141.0f32);
+    let rest_head = (px + len * rest.to_radians().cos(), py + len * rest.to_radians().sin());
+    c.circle(rest_head.0, rest_head.1 + 9.0, 4.0, groove);                 // podporka
+    let k = anim.arm * anim.arm * (3.0 - 2.0 * anim.arm);                  // lagodny start i koniec
+    let a = (rest + (on - rest) * k).to_radians();
+    let (ux, uy) = (a.cos(), a.sin());
+    let head = (px + len * ux, py + len * uy);
+    c.circle(px - 16.0 * ux, py - 16.0 * uy, 8.0, (150, 140, 130));        // przeciwwaga
+    c.polyline(&[(px, py), (px + 0.55 * len * ux + 6.0 * uy, py + 0.55 * len * uy - 6.0 * ux), head], 3.0, cream);
+    let (hx, hy) = (ux * 0.94 - uy * 0.34, uy * 0.94 + ux * 0.34);         // glowica lekko skrecona
+    let (vx, vy) = (-hy, hx);
+    let corner = |a: f32, b: f32| (head.0 + hx * a + vx * b, head.1 + hy * a + vy * b);
+    c.polygon(&[corner(-4.0, -5.0), corner(10.0, -5.0), corner(10.0, 5.0), corner(-4.0, 5.0)], cream);
+    c.circle(px, py, 7.0, cream);
+    c.circle(px, py, 3.0, bg);
+
     let Some(st) = st else {
-        disc(&mut c, None);
-        c.text(186.0, 80.0, "WARSTWA", t(f, 26.0), cream, "lm");
-        let ft = c.shrink(tx.idle, f, &[18.0, 15.0, 12.0], 104.0);
-        c.text(186.0, 108.0, tx.idle, ft, orange, "lm");
+        let ft = c.shrink(tx.idle, f, &[24.0, 20.0, 17.0], WF - 24.0);
+        c.text(12.0, 196.0, tx.idle, ft, cream, "lm");
+        c.text(12.0, 216.0, "WARSTWA", t(f, 14.0), orange, "lm");
         return c;
     };
-    disc(&mut c, st.cover.as_ref());
-    c.polyline(&[(270.0, 20.0), (250.0, 40.0), (200.0, 120.0)], 3.0, cream);
-    c.circle(270.0, 20.0, 6.0, cream);
-    c.rect(194.0, 116.0, 206.0, 128.0, cream);
-    c.text(236.0, 150.0, if st.playing { tx.play } else { tx.pause }, t(f, 16.0),
-           if st.playing { orange } else { (150, 140, 130) }, "mm");
+    c.text(186.0, 30.0, if st.playing { tx.play } else { tx.pause }, t(f, 16.0),
+           if st.playing { orange } else { (150, 140, 130) }, "lm");
     let title = title_of(st);
     let ft = c.shrink(title, f, &[24.0, 20.0, 17.0], WF - 24.0);
     let s = c.fit(title, ft, WF - 24.0);
@@ -326,4 +394,30 @@ fn vinyl(st: Option<&Track>, lang: Lang) -> Canvas {
         c.rect(12.0, 230.0, 12.0 + (WF - 24.0) * progress(st), 233.0, orange);
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anim_arm_moves_and_stops() {
+        let mut a = Anim::default();
+        assert!(a.step(true, 0.3));
+        assert!(a.arm > 0.0 && a.angle > 0.0);
+        for _ in 0..10 { a.step(true, 0.3); }
+        assert_eq!(a.arm, 1.0);
+        let ang = a.angle;
+        for _ in 0..10 { a.step(false, 0.3); }
+        assert_eq!(a.arm, 0.0);
+        assert_eq!(a.angle, ang);                    // pauza: plyta stoi
+        assert!(!a.step(false, 0.3));                // nic sie nie zmienia -> nie trzeba klatek
+    }
+
+    #[test]
+    fn rotate_keeps_center_and_turns() {
+        let img = RgbImage::from_fn(9, 9, |x, _| image::Rgb([if x > 4 { 255 } else { 0 }, 0, 0]));
+        assert_eq!(rotate(&img, 0.0).get_pixel(8, 4).0[0], 255);
+        assert_eq!(rotate(&img, 180.0).get_pixel(8, 4).0[0], 0);   // prawa strona trafia na lewo
+    }
 }

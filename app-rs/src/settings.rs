@@ -10,10 +10,10 @@ pub fn data_dir() -> PathBuf {
 }
 
 #[derive(Serialize, Deserialize, Default)]
-struct File { theme: Option<String>, lang: Option<String> }
+struct File { theme: Option<String>, lang: Option<String>, ui: Option<String> }
 
 #[derive(Clone)]
-pub struct Settings { pub theme: String, pub lang: Lang }
+pub struct Settings { pub theme: String, pub lang: Lang, pub light: bool }
 
 impl Settings {
     pub fn load() -> Settings {
@@ -21,14 +21,15 @@ impl Settings {
             .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let theme = f.theme.filter(|t| THEMES.iter().any(|(k, _, _)| k == t)).unwrap_or_else(|| DEFAULT.into());
         let lang = if f.lang.as_deref() == Some("en") { Lang::En } else { Lang::Pl };
-        Settings { theme, lang }
+        Settings { theme, lang, light: f.ui.as_deref() == Some("light") }
     }
 
     /// Zapis atomowy: przerwany zapis nie psuje ustawien.
     pub fn save(&self) {
         let dir = data_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let f = File { theme: Some(self.theme.clone()), lang: Some(if self.lang == Lang::En { "en" } else { "pl" }.into()) };
+        let f = File { theme: Some(self.theme.clone()), lang: Some(if self.lang == Lang::En { "en" } else { "pl" }.into()),
+                     ui: Some(if self.light { "light" } else { "dark" }.into()) };
         if let Ok(json) = serde_json::to_vec(&f) {
             let tmp = dir.join("settings.json.tmp");
             if std::fs::write(&tmp, json).is_ok() {

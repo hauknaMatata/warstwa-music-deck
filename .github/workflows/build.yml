@@ -28,19 +28,24 @@ jobs:
           $exe = "dist-ci\Warstwa Music Deck.exe"
           Start-Process -Wait $exe -ArgumentList '--installer-art', "$PWD\installer\art"
           Start-Process -Wait $exe -ArgumentList '--preview', "$PWD\dist-ci\podglad_motywow.png"
-      - name: Zrzut okna apki
+      - name: Zrzuty okna apki (ciemny i jasny)
         shell: pwsh
         run: |
-          $p = Start-Process "dist-ci\Warstwa Music Deck.exe" -PassThru
-          Start-Sleep 12
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD\dist-ci\zrzut_okna.png")
-          Get-Content "$env:APPDATA\WarstwaDeck\warstwa.log" -ErrorAction SilentlyContinue
-          if ($p.HasExited) { Write-Host "apka zakonczyla sie: $($p.ExitCode)" } else { Stop-Process $p }
+          $cfg = "$env:APPDATA\WarstwaDeck"
+          New-Item -ItemType Directory -Force $cfg | Out-Null
+          foreach ($look in 'dark', 'light') {
+            $theme = if ($look -eq 'light') { 'vinyl' } else { 'skull' }
+            Set-Content "$cfg\settings.json" "{`"theme`":`"$theme`",`"lang`":`"pl`",`"ui`":`"$look`"}"
+            $p = Start-Process "dist-ci\Warstwa Music Deck.exe" -PassThru
+            Start-Sleep 12
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD\dist-ci\zrzut_$look.png")
+            if ($p.HasExited) { Write-Host "apka zakonczyla sie: $($p.ExitCode)" } else { Stop-Process $p; Start-Sleep 2 }
+          }
+          Get-Content "$cfg\warstwa.log" -ErrorAction SilentlyContinue
       # Podpis cyfrowy (Azure Trusted Signing) - dziala, gdy w repo sa ustawione sekrety AZURE_*
       - name: Podpis apki
         if: env.HAS_SIGNING == 'true'

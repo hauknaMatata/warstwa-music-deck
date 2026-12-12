@@ -153,6 +153,8 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
     let en = state.lock().unwrap().settings.lang == Lang::En;
     deck.set_language(en)?;
     let mut last: Option<Vec<u16>> = None;
+    let mut anim = themes::Anim::default();
+    let mut t_prev = Instant::now();
     loop {
         let (theme, lang, to_deck, track) = {
             let mut s = state.lock().unwrap();
@@ -161,12 +163,16 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
             (s.settings.theme.clone(), s.settings.lang, s.lang_to_deck.take(), s.track.clone())
         };
         if let Some(l) = to_deck { deck.set_language(l == Lang::En)?; }
-        let frame = themes::render(&theme, track.as_ref(), lang).rgb565();
-        if let Some(rect) = device::dirty(&frame, last.as_deref()) {
+        let playing = track.as_ref().map(|t| t.playing).unwrap_or(false);
+        let moving = anim.step(playing, t_prev.elapsed().as_secs_f32()) && themes::animated(&theme);
+        t_prev = Instant::now();
+        let frame = themes::render(&theme, track.as_ref(), lang, &anim).rgb565();
+        for rect in device::dirty_rects(&frame, last.as_deref()) {
             deck.send(&frame, rect, on_event)?;
-            last = Some(frame);
         }
-        for _ in 0..10 {                         // 0.5 s do nastepnej klatki, klawisze co 50 ms
+        last = Some(frame);
+        // animacja: kolejna klatka od razu; inaczej 0.5 s. Klawisze co 50 ms.
+        for _ in 0..if moving { 1 } else { 10 } {
             deck.poll(on_event)?;
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -301,7 +307,9 @@ fn preview(path: &str) {
     let long = Track { title: "Bardzo dlugi tytul utworu ktory sie nie zmiesci".into(), cover: None, playing: false, ..demo.clone() };
     let mut sheet = image::RgbImage::from_pixel(3 * 306, THEMES.len() as u32 * 250, image::Rgb([60, 60, 60]));
     for (j, (k, _, _)) in THEMES.iter().enumerate() {
-        let views = [themes::render(k, Some(&demo), Lang::Pl), themes::render(k, Some(&long), Lang::En), themes::render(k, None, Lang::Pl)];
+        let (on, off) = (themes::Anim::on(), themes::Anim::default());
+        let views = [themes::render(k, Some(&demo), Lang::Pl, &on), themes::render(k, Some(&long), Lang::En, &off),
+                     themes::render(k, None, Lang::Pl, &off)];
         for (i, v) in views.iter().enumerate() {
             image::imageops::replace(&mut sheet, &v.to_rgb(), i as i64 * 306 + 5, j as i64 * 250 + 5);
         }
