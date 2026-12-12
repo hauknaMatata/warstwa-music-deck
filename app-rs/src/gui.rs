@@ -120,7 +120,10 @@ impl App {
 
         let black = image::RgbImage::new(themes_w(), themes_h());
         App {
-            logo: texture(&ctx, "logo", &crate::logo_image()),
+            logo: {
+                let l = crate::logo_image();
+                ctx.load_texture("logo", ColorImage::from_rgba_unmultiplied([128, 128], l.as_raw()), TextureOptions::LINEAR)
+            },
             preview: texture(&ctx, "preview", &black),
             cards: THEMES.iter().map(|(k, _, _)| texture(&ctx, k, &black)).collect(),
             preview_key: (u64::MAX, String::new(), Lang::Pl),
@@ -202,7 +205,7 @@ impl eframe::App for App {
         p.rect_filled(ui.max_rect(), 0.0, BG);
 
         // ---- naglowek ----
-        egui::Image::from_texture(&self.logo).corner_radius(10.0)
+        egui::Image::from_texture(&self.logo)
             .paint_at(ui, Rect::from_min_size(at(24.0, 16.0), vec2(40.0, 40.0)));
         let r = p.text(at(76.0, 36.0), Align2::LEFT_CENTER, "WARSTWA", font("black", 24.0), TEXT);
         p.text(pos2(r.right() + 10.0, r.center().y + 2.0), Align2::LEFT_CENTER, "music deck", FontId::proportional(16.0), PINK);

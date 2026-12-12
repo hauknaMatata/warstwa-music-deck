@@ -196,16 +196,13 @@ pub fn set_autostart(on: bool) {
 }
 
 // ---------------- ikonka ----------------
-/// Czaszka na ciemnym tle, 128x128 - ikonka okna, zasobnika i grafika instalatora.
-pub fn logo_image() -> image::RgbImage {
-    let mut c = render::Canvas::new((10, 6, 18));
-    c.graphic(graphics::SKULL, 148.0, 120.0, 8.0, (255, 46, 151));
-    image::imageops::crop_imm(&c.to_rgb(), 84, 56, 128, 128).to_image()
+/// Ikona Warstwa 128x128 (RGBA) - okno, zasobnik, naglowek apki.
+pub fn logo_image() -> image::RgbaImage {
+    warstwa_icon(128)
 }
 
 pub fn tray_icon() -> Icon {
-    let rgba: Vec<u8> = logo_image().pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
-    Icon::from_rgba(rgba, 128, 128).expect("ikona")
+    Icon::from_rgba(logo_image().into_raw(), 128, 128).expect("ikona")
 }
 
 /// Druga kopia apki nie startuje - zamiast tego pokazuje okno pierwszej.
@@ -336,7 +333,7 @@ fn main() {
 
     let logo = logo_image();
     let icon = eframe::egui::IconData {
-        rgba: logo.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect(), width: 128, height: 128,
+        rgba: logo.into_raw(), width: 128, height: 128,
     };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_title(gui::TITLE).with_inner_size(gui::SIZE)
