@@ -360,7 +360,7 @@ fn vinyl(st: Option<&Track>, lang: Lang, anim: &Anim) -> Canvas {
     let (px, py, len) = (270.0f32, 20.0f32, 140.0f32);
     let (rest, on) = (112.0f32, 141.0f32);
     let rest_head = (px + len * rest.to_radians().cos(), py + len * rest.to_radians().sin());
-    c.circle(rest_head.0, rest_head.1 + 9.0, 4.0, groove);                 // podporka
+    c.rrect(rest_head.0 - 4.0, rest_head.1 + 6.0, rest_head.0 + 4.0, rest_head.1 + 20.0, 2.0, (70, 66, 76)); // podporka ramienia
     let k = anim.arm * anim.arm * (3.0 - 2.0 * anim.arm);                  // lagodny start i koniec
     let a = (rest + (on - rest) * k).to_radians();
     let (ux, uy) = (a.cos(), a.sin());
