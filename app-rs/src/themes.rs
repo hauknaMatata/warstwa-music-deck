@@ -53,6 +53,8 @@ impl Anim {
 
 /// Naklejka plyty w motywie Winyl: (x, y, bok). Deck obraca ja sam.
 pub const VINYL_LABEL: (u16, u16, u16) = (56, 60, 72);
+/// Obszar ramienia w motywie Winyl: (x, y, w, h). Deck sam rysuje w nim ramie (firmware: drawArm).
+pub const VINYL_ARM: (u16, u16, u16, u16) = (144, 0, 152, 168);
 
 /// Czy motyw ma animacje (wtedy klatki wysylamy czesciej).
 pub fn animated(theme: &str) -> bool { theme == "vinyl" }
@@ -364,6 +366,8 @@ fn vinyl(st: Option<&Track>, lang: Lang, anim: &Anim) -> Canvas {
     let (rest, on) = (112.0f32, 141.0f32);
     let rest_head = (px + len * rest.to_radians().cos(), py + len * rest.to_radians().sin());
     c.rrect(rest_head.0 - 4.0, rest_head.1 + 6.0, rest_head.0 + 4.0, rest_head.1 + 20.0, 2.0, (70, 66, 76)); // podporka ramienia
+    // arm < 0: bez ramienia - na decku rysuje je firmware (te same liczby co drawArm w .ino)
+    if anim.arm >= 0.0 {
     let k = anim.arm * anim.arm * (3.0 - 2.0 * anim.arm);                  // lagodny start i koniec
     let a = (rest + (on - rest) * k).to_radians();
     let (ux, uy) = (a.cos(), a.sin());
@@ -376,6 +380,7 @@ fn vinyl(st: Option<&Track>, lang: Lang, anim: &Anim) -> Canvas {
     c.polygon(&[corner(-4.0, -5.0), corner(10.0, -5.0), corner(10.0, 5.0), corner(-4.0, 5.0)], cream);
     c.circle(px, py, 7.0, cream);
     c.circle(px, py, 3.0, bg);
+    }
 
     let Some(st) = st else {
         let ft = c.shrink(tx.idle, f, &[24.0, 20.0, 17.0], WF - 24.0);

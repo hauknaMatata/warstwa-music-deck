@@ -137,6 +137,14 @@ impl Deck {
         self.send_pixels(&head, &data, on_event)
     }
 
+    /// Tlo obszaru ramienia (x, y, w, h); deck rysuje na nim ramie sam. w = 0 wylacza.
+    pub fn set_arm(&mut self, x: u16, y: u16, w: u16, h: u16, px: &[u16], on_event: &mut dyn FnMut(Event)) -> Result<(), DeckError> {
+        let mut head = b"WM".to_vec();
+        for v in [x, y, w, h] { head.extend_from_slice(&v.to_le_bytes()); }
+        let data: Vec<u8> = px.iter().flat_map(|p| p.to_le_bytes()).collect();
+        self.send_pixels(&head, &data, on_event)
+    }
+
     /// Predkosc obrotu naklejki w stopniach na sekunde (0 = stoi).
     pub fn spin_speed(&mut self, deg_per_s: i16) -> Result<(), DeckError> {
         let mut m = b"WS".to_vec();

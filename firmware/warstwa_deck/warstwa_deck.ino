@@ -62,6 +62,17 @@ int16_t spinSpeed = 0;                    // stopnie na sekunde, 0 = stoi
 float spinAngle = 0;
 uint32_t spinT = 0;
 
+// Ramie z igla (motyw Winyl): apka wysyla tlo obszaru ramienia, deck sam rysuje i przesuwa ramie.
+// Geometria i kolory jak w app-rs/src/themes.rs (vinyl).
+const float ARM_PX = 270, ARM_PY = 20, ARM_LEN = 140, ARM_REST = 112, ARM_ON = 141;
+const uint16_t ARM_CREAM = 0xF739, ARM_GREY = 0x9470, ARM_BG = 0x1883;
+const int ARM_MAX_PX = 160 * 180;
+int armX = 0, armY = 0, armW = 0, armH = 0;
+uint16_t *armBg = nullptr;
+GFXcanvas16 *armCv = nullptr;
+float armPos = 0;                         // 0 = na podporce, 1 = na plycie
+uint32_t armT = 0;
+
 // klawisz 2 od razu; 1 i 3 po puszczeniu, zeby trzymanie 1+3 nie przelaczalo utworow
 void pollKeys() {
   uint32_t now = millis();
@@ -167,6 +178,7 @@ void receiveFrame() {
   if (draw) tft.endWrite();
   // klatka zamalowala naklejke - od razu narysuj ja pod aktualnym katem
   if (draw && spinD && x < spinX + spinD && spinX < x + w && y < spinY + spinD && spinY < y + h) drawSpin();
+  if (draw && armW && x < armX + armW && armX < x + w && y < armY + armH && armY < y + h) drawArm();
 }
 
 // RGB565 (bajty jak z apki) -> skladowe i z powrotem, do wygladzania obrotu
@@ -201,6 +213,61 @@ void drawSpin() {
   tft.setAddrWindow(spinX, spinY, spinD, spinD);
   tft.writePixels(spinOut, spinD * spinD);
   tft.endWrite();
+}
+
+// gruba linia jako dwa trojkaty + zaokraglony koniec
+void thickLine(GFXcanvas16 *c, float x0, float y0, float x1, float y1, float w, uint16_t col) {
+  float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy);
+  if (l < 0.01f) return;
+  float nx = -dy / l * w / 2, ny = dx / l * w / 2;
+  c->fillTriangle(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, col);
+  c->fillTriangle(x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, col);
+  c->fillCircle(x1, y1, w / 2, col);
+}
+
+void drawArm() {
+  if (armW == 0 || menuOpen) return;
+  memcpy(armCv->getBuffer(), armBg, armW * armH * 2);
+  float k = armPos * armPos * (3 - 2 * armPos);                 // lagodny start i koniec
+  float a = (ARM_REST + (ARM_ON - ARM_REST) * k) * DEG_TO_RAD, ux = cosf(a), uy = sinf(a);
+  float px = ARM_PX - armX, py = ARM_PY - armY;
+  float hx0 = px + ARM_LEN * ux, hy0 = py + ARM_LEN * uy;          // glowica
+  float ex = px + 0.55f * ARM_LEN * ux + 6 * uy, ey = py + 0.55f * ARM_LEN * uy - 6 * ux;
+  armCv->fillCircle(px - 16 * ux, py - 16 * uy, 8, ARM_GREY);       // przeciwwaga
+  thickLine(armCv, px, py, ex, ey, 3, ARM_CREAM);
+  thickLine(armCv, ex, ey, hx0, hy0, 3, ARM_CREAM);
+  float hx = ux * 0.94f - uy * 0.34f, hy = uy * 0.94f + ux * 0.34f, vx = -hy, vy = hx;
+  float cx[4], cy[4], A[4] = {-4, 10, 10, -4}, B[4] = {-5, -5, 5, 5};
+  for (int i = 0; i < 4; i++) { cx[i] = hx0 + hx * A[i] + vx * B[i]; cy[i] = hy0 + hy * A[i] + vy * B[i]; }
+  armCv->fillTriangle(cx[0], cy[0], cx[1], cy[1], cx[2], cy[2], ARM_CREAM);
+  armCv->fillTriangle(cx[0], cy[0], cx[2], cy[2], cx[3], cy[3], ARM_CREAM);
+  armCv->fillCircle(px, py, 7, ARM_CREAM);
+  armCv->fillCircle(px, py, 3, ARM_BG);
+  tft.drawRGBBitmap(armX, armY, armCv->getBuffer(), armW, armH);
+}
+
+// "WM" x y w h (uint16) + tlo obszaru ramienia (kawalki z 'K'); w = 0 wylacza ramie
+void receiveArm() {
+  uint16_t r[4];
+  if (!readExact((uint8_t *)r, 8)) return;
+  int x = r[0], y = r[1], w = r[2], h = r[3];
+  if (w == 0 || h == 0) { armW = 0; return; }
+  if ((int32_t)w * h > ARM_MAX_PX || x + w > W || y + h > H) return;
+  if (w != armW || h != armH || !armBg) {
+    free(armBg); delete armCv;
+    armBg = (uint16_t *)malloc(w * h * 2);
+    armCv = new GFXcanvas16(w, h);
+    if (!armBg || !armCv->getBuffer()) { armW = 0; return; }
+  }
+  int32_t left = (int32_t)w * h, at = 0;
+  while (left > 0) {
+    int n = min((int32_t)CHUNK, left);
+    if (!readExact((uint8_t *)(armBg + at), n * 2)) { armW = 0; return; }
+    at += n; left -= n;
+    Serial.write('K');
+  }
+  armX = x; armY = y; armW = w; armH = h;
+  drawArm();
 }
 
 // "WR" x y d (uint16) + d*d pikseli (kawalki z 'K'); d = 0 wylacza krecenie
@@ -255,11 +322,19 @@ void loop() {
     spinT = now;
     drawSpin();
   } else if (!spinSpeed) spinT = now;
+  float armTarget = spinSpeed ? 1 : 0;      // gra = igla na plycie, pauza = ramie na podporce
+  if (armW && armPos != armTarget && now - armT >= 33) {
+    float step = (now - armT) / 1000.0f * 1.5f;
+    armPos = armTarget > armPos ? min(armTarget, armPos + step) : max(armTarget, armPos - step);
+    armT = now;
+    drawArm();
+  } else if (armPos == armTarget) armT = now;
   if (Serial.available() && Serial.read() == 'W') {
     uint8_t c;
     if (!readExact(&c, 1)) return;
     if (c == 'F') receiveFrame();
     else if (c == 'R') receiveSpin();
+    else if (c == 'M') receiveArm();
     else if (c == 'S') { int16_t v; if (readExact((uint8_t *)&v, 2)) spinSpeed = v; }
     else if (c == 'A') authenticate();
     else if (c == 'L' && readExact(&c, 1) && (c == 'P' || c == 'E')) {

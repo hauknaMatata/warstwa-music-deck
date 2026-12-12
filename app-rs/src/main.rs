@@ -153,8 +153,7 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
     let en = state.lock().unwrap().settings.lang == Lang::En;
     deck.set_language(en)?;
     let mut last: Option<Vec<u16>> = None;
-    let mut anim = themes::Anim::default();
-    let mut t_prev = Instant::now();
+    let mut arm_bg: Option<Vec<u16>> = None;     // tlo ramienia, ktore ma deck
     let mut spin_src: Option<Vec<u16>> = None;   // naklejka, ktora deck teraz kreci
     let mut spin_speed: Option<i16> = None;
     loop {
@@ -167,24 +166,27 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
         if let Some(l) = to_deck { deck.set_language(l == Lang::En)?; }
         let playing = track.as_ref().map(|t| t.playing).unwrap_or(false);
         let vinyl = themes::animated(&theme);
-        anim.step(playing, t_prev.elapsed().as_secs_f32());
-        t_prev = Instant::now();
-        let moving = vinyl && anim.arm > 0.0 && anim.arm < 1.0;   // przez USB idzie tylko ruch ramienia
-        // naklejke rysujemy pod katem 0 - kreci ja sam deck
-        let frame = themes::render(&theme, track.as_ref(), lang, &themes::Anim { angle: 0.0, arm: anim.arm }).rgb565();
-        let want = vinyl.then(|| {
-            let (x, y, d) = themes::VINYL_LABEL;
-            (0..d as usize).flat_map(|r| {
+        // Winyl: bez ramienia i z naklejka pod katem 0 - jedno i drugie animuje sam deck
+        let frame = themes::render(&theme, track.as_ref(), lang, &themes::Anim { angle: 0.0, arm: -1.0 }).rgb565();
+        let crop = |x: u16, y: u16, w: u16, h: u16| -> Vec<u16> {
+            (0..h as usize).flat_map(|r| {
                 let start = (y as usize + r) * render::W as usize + x as usize;
-                frame[start..start + d as usize].to_vec()
-            }).collect::<Vec<u16>>()
-        });
-        if want != spin_src {
-            let (x, y, d) = if want.is_some() { themes::VINYL_LABEL } else { (0, 0, 0) };
-            deck.set_spinner(x, y, d, want.as_deref().unwrap_or(&[]), on_event)?;
-            spin_src = want;
+                frame[start..start + w as usize].to_vec()
+            }).collect()
+        };
+        let want_spin = vinyl.then(|| { let (x, y, d) = themes::VINYL_LABEL; crop(x, y, d, d) });
+        let want_arm = vinyl.then(|| { let (x, y, w, h) = themes::VINYL_ARM; crop(x, y, w, h) });
+        if want_arm != arm_bg {
+            let (x, y, w, h) = if want_arm.is_some() { themes::VINYL_ARM } else { (0, 0, 0, 0) };
+            deck.set_arm(x, y, w, h, want_arm.as_deref().unwrap_or(&[]), on_event)?;
+            arm_bg = want_arm;
         }
-        let speed = if vinyl && playing { 120 } else { 0 };
+        if want_spin != spin_src {
+            let (x, y, d) = if want_spin.is_some() { themes::VINYL_LABEL } else { (0, 0, 0) };
+            deck.set_spinner(x, y, d, want_spin.as_deref().unwrap_or(&[]), on_event)?;
+            spin_src = want_spin;
+        }
+        let speed = if vinyl && playing { 120 } else { 0 };   // gra = plyta sie kreci, igla na plycie
         if Some(speed) != spin_speed {
             deck.spin_speed(speed)?;
             spin_speed = Some(speed);
@@ -193,12 +195,6 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
             deck.send(&frame, rect, on_event)?;
         }
         last = Some(frame);
-        // ruch ramienia: kolejna klatka od razu; inaczej 0.5 s. Klawisze co 50 ms.
-        if moving {
-            deck.poll(on_event)?;
-            std::thread::sleep(Duration::from_millis(5));
-            continue;
-        }
         for _ in 0..10 {
             deck.poll(on_event)?;
             std::thread::sleep(Duration::from_millis(50));

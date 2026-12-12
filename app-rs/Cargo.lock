@@ -3803,7 +3803,7 @@ dependencies = [
 
 [[package]]
 name = "warstwa_music_deck"
-version = "0.2.0"
+version = "0.5.0"
 dependencies = [
  "ab_glyph",
  "eframe",
