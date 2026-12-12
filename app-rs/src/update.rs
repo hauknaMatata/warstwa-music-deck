@@ -45,6 +45,14 @@ pub fn verify(data: &[u8], sig: &[u8]) -> bool {
     key.verify(data, &sig).is_ok()
 }
 
+/// true tylko za pierwszym razem dla danej wersji (zapisane w folderze danych apki).
+pub fn first_try(version: &str) -> bool {
+    let path = crate::settings::data_dir().join("update_tried.txt");
+    if std::fs::read_to_string(&path).is_ok_and(|v| v.trim() == version) { return false; }
+    let _ = std::fs::create_dir_all(crate::settings::data_dir());
+    std::fs::write(&path, version).is_ok()
+}
+
 /// Pobiera, sprawdza podpis, uruchamia instalator i zamyka apke (instalator ja potem wlaczy).
 pub fn install(r: &Release) -> Result<(), String> {
     let exe = get(&r.exe).map_err(|e| e.to_string())?;

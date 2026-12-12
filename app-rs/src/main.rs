@@ -427,10 +427,16 @@ fn main() {
     let u = state.clone();
     std::thread::spawn(move || loop {
         if let Some(r) = update::check() {
-            let mut s = u.lock().unwrap();
-            if s.update == update::Upd::None { log(&format!("jest nowa wersja {}", r.version)); s.update = update::Upd::Available(r); }
+            let fresh = {
+                let mut s = u.lock().unwrap();
+                let fresh = s.update == update::Upd::None;
+                if fresh { log(&format!("jest nowa wersja {}", r.version)); s.update = update::Upd::Available(r.clone()); }
+                fresh
+            };
+            // sama sie aktualizuje; raz na wersje, zeby zepsute wydanie nie krecilo instalatorem w kolko (potem przycisk)
+            if fresh && update::first_try(&r.version) { start_update(&u); }
         }
-        std::thread::sleep(Duration::from_secs(6 * 3600));
+        std::thread::sleep(Duration::from_secs(3600));
     });
 
     let logo = logo_image();

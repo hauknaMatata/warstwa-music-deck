@@ -57,7 +57,7 @@ def cmd_publish(a):
     subprocess.check_call(["gh", "release", "create", "v" + ver, exe, exe + ".sig", "-R", RELEASES,
                            "--title", "Warstwa Music Deck v" + ver, "--notes", a.notes])
     shutil.rmtree(tmp, ignore_errors=True)
-    print("wydano v%s - apki pokaza przycisk aktualizacji (sprawdzaja przy starcie i co 6 h)" % ver)
+    print("wydano v%s - apki pokaza przycisk aktualizacji (sprawdzaja przy starcie i co godzine, same sie instaluja)" % ver)
 
 
 def load_vendor():
