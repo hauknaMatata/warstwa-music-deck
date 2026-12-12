@@ -19,6 +19,7 @@
 #define TFT_BLK  4
 
 const int KEY[3] = {25, 33, 22};          // poprzedni (25), play/pauza (33), nastepny (22) - tak jak przylutowane
+const int KEY_NEXT_ALT = 32;              // stary pin nastepnego - dziala tez, gdyby kabel zostal na 32
 const char KEYCODE[3] = {'A', 'B', 'C'};  // poprzedni, play/pauza, nastepny
 const uint32_t BAUD = 2000000;          // to samo w app-rs/src/device.rs
 const int CHUNK = 1024;                   // pikseli na kawalek, tak samo jak CHUNK w device.py
@@ -77,7 +78,7 @@ uint32_t armT = 0;
 void pollKeys() {
   uint32_t now = millis();
   for (int i = 0; i < 3; i++) {
-    bool d = digitalRead(KEY[i]) == LOW;
+    bool d = digitalRead(KEY[i]) == LOW || (i == 2 && digitalRead(KEY_NEXT_ALT) == LOW);
     if (d != keyDown[i] && now - keyT[i] > 30) {
       keyDown[i] = d; keyT[i] = now;
       if (i == 1) {
@@ -293,6 +294,7 @@ void setup() {
   Serial.begin(BAUD);
   Serial.setTimeout(50);
   for (int i = 0; i < 3; i++) pinMode(KEY[i], INPUT_PULLUP);
+  pinMode(KEY_NEXT_ALT, INPUT_PULLUP);
   pinMode(TFT_BLK, OUTPUT);
   digitalWrite(TFT_BLK, HIGH);
   tft.init(240, 296);
