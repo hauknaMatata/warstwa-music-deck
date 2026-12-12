@@ -12,7 +12,7 @@ PUBLICZNY sprzedawcy, wiec z apki nie da sie zrobic podrobki.
 
 vendor_secret/ trzymaj w kopii zapasowej OFFLINE (pendrive) i nigdy nikomu nie wysylaj.
 """
-import argparse, os, secrets, shutil, subprocess, sys
+import argparse, os, re, secrets, shutil, subprocess, sys, tempfile
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -39,6 +39,25 @@ def cmd_sign_release(a):
     with open(a.file + ".sig", "wb") as f:
         f.write(sig)
     print("podpisano:", a.file + ".sig")
+
+
+RELEASES = "hauknaMatata/warstwa-music-deck-releases"
+
+
+def cmd_publish(a):
+    """Bierze instalator z ostatniego udanego buildu CI, podpisuje i wystawia jako wydanie - apki same go znajda."""
+    with open(os.path.join(ROOT, "app-rs", "Cargo.toml"), encoding="utf-8") as f:
+        ver = re.search(r'^version = "(.+)"', f.read(), re.M).group(1)
+    run = a.run or subprocess.check_output(["gh", "run", "list", "-L1", "--status", "success", "--json", "databaseId",
+                                            "-q", ".[0].databaseId"], cwd=ROOT, text=True).strip()
+    tmp = tempfile.mkdtemp()
+    subprocess.check_call(["gh", "run", "download", run, "-n", "warstwa-music-deck", "-D", tmp], cwd=ROOT)
+    exe = os.path.join(tmp, "dist-ci", "installer", "Warstwa_Music_Deck_Setup.exe")
+    cmd_sign_release(argparse.Namespace(file=exe))
+    subprocess.check_call(["gh", "release", "create", "v" + ver, exe, exe + ".sig", "-R", RELEASES,
+                           "--title", "Warstwa Music Deck v" + ver, "--notes", a.notes])
+    shutil.rmtree(tmp, ignore_errors=True)
+    print("wydano v%s - apki pokaza przycisk aktualizacji (sprawdzaja przy starcie i co 6 h)" % ver)
 
 
 def load_vendor():
@@ -136,6 +155,7 @@ if __name__ == "__main__":
     p = sub.add_parser("reflash"); p.add_argument("--id", required=True); p.add_argument("--port", required=True)
     sub.add_parser("selftest")
     p = sub.add_parser("sign-release"); p.add_argument("file")
+    p = sub.add_parser("publish"); p.add_argument("--run", default=""); p.add_argument("--notes", default="Nowa wersja aplikacji.")
     a = ap.parse_args()
     {"init": cmd_init, "provision": cmd_provision, "reflash": cmd_reflash, "selftest": lambda _: selftest(),
-     "sign-release": cmd_sign_release}[a.cmd](a)
+     "sign-release": cmd_sign_release, "publish": cmd_publish}[a.cmd](a)
