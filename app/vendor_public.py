@@ -1,0 +1,2 @@
+# wygenerowane przez vendor_tools/vendor_tool.py init - klucz PUBLICZNY sprzedawcy
+VENDOR_PUBLIC_KEY = bytes.fromhex("044e83c8fac8bd1c27ace657008eb61e7464d063ba21ad413a1f4802320a97125489e9aac8d6e18d2e1c9585da479ff7908f2f11e46b8b1b83ae9142504b739355")

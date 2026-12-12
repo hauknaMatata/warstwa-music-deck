@@ -1,0 +1,47 @@
+name: build-windows
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  app:
+    runs-on: windows-latest
+    env:
+      HAS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
+    defaults:
+      run:
+        working-directory: app-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Testy
+        run: cargo test --release
+      - name: Kompilacja
+        run: cargo build --release
+      - name: Podglad motywow
+        run: |
+          Start-Process -Wait -FilePath target\release\warstwa_music_deck.exe -ArgumentList '--preview', "$PWD\..\podglad_motywow_rust.png"
+          Copy-Item target\release\warstwa_music_deck.exe "..\Warstwa Music Deck.exe"
+        shell: pwsh
+      # Podpis cyfrowy (Azure Trusted Signing) - dziala, gdy w repo sa ustawione sekrety AZURE_*
+      - name: Podpis
+        if: env.HAS_SIGNING == 'true'
+        uses: azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: warstwa-music-deck
+          path: |
+            Warstwa Music Deck.exe
+            podglad_motywow_rust.png

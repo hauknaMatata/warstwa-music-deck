@@ -1,0 +1,81 @@
+//! Co teraz gra: Windows Media (to samo zrodlo co nakladka glosnosci Windows) - dziala ze Spotify,
+//! Apple Music, YouTube Music w przegladarce i kazda inna apka, ktora pokazuje sie w Windows.
+use image::RgbImage;
+use std::time::{SystemTime, UNIX_EPOCH};
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession as Session,
+    GlobalSystemMediaTransportControlsSessionManager as Manager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+};
+use windows::Storage::Streams::DataReader;
+
+use crate::themes::Track;
+
+const MAX_COVER: u32 = 8 * 1024 * 1024;        // okladka max 8 MB
+const TICKS: f64 = 10_000_000.0;               // 100 ns
+
+pub struct NowPlaying {
+    mgr: Manager,
+    key: (String, String),
+    cover: Option<RgbImage>,
+    tries: u8,
+}
+
+fn now_ticks_1601() -> i64 {
+    let unix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    (unix.as_nanos() / 100) as i64 + 116_444_736_000_000_000
+}
+
+fn is_playing(s: &Session) -> bool {
+    s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).map(|st| st == Status::Playing).unwrap_or(false)
+}
+
+fn read_cover(s: &Session) -> Option<RgbImage> {
+    let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+    let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
+    let size = (stream.Size().ok()? as u32).min(MAX_COVER);
+    if size == 0 { return None; }
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    let got = reader.LoadAsync(size).ok()?.join().ok()?;
+    let mut buf = vec![0u8; got as usize];
+    reader.ReadBytes(&mut buf).ok()?;
+    let img = image::load_from_memory(&buf).ok()?;     // dekoder z limitami biblioteki image
+    Some(img.thumbnail(600, 600).to_rgb8())
+}
+
+impl NowPlaying {
+    pub fn new() -> windows::core::Result<Self> {
+        Ok(NowPlaying { mgr: Manager::RequestAsync()?.join()?, key: Default::default(), cover: None, tries: 0 })
+    }
+
+    pub fn get(&mut self) -> Option<Track> {
+        // kilka zrodel naraz: bierzemy to, ktore akurat gra
+        let sessions = self.mgr.GetSessions().ok()?;
+        let s = sessions.into_iter().find(is_playing).or_else(|| self.mgr.GetCurrentSession().ok())?;
+        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        let title: String = props.Title().map(|h| h.to_string()).unwrap_or_default().chars().take(200).collect();
+        let artist_full = props.Artist().map(|h| h.to_string()).unwrap_or_default();
+        let artist: String = artist_full.split(" — ").next().unwrap_or("").chars().take(200).collect();  // Apple Music: "wykonawca — album"
+        let playing = is_playing(&s);
+        let tl = s.GetTimelineProperties().ok()?;
+        let start = tl.StartTime().map(|t| t.duration).unwrap_or(0);
+        let end = (tl.EndTime().map(|t| t.duration).unwrap_or(0) - start) as f64 / TICKS;
+        let mut pos = (tl.Position().map(|t| t.duration).unwrap_or(0) - start) as f64 / TICKS;
+        if playing && end > 0.0 {   // system podaje pozycje tylko przy zdarzeniach - doliczamy czas od wtedy
+            if let Ok(t) = tl.LastUpdatedTime() {
+                pos += (now_ticks_1601() - t.universal_time) as f64 / TICKS;
+            }
+        }
+        let key = (title.clone(), artist.clone());
+        if key != self.key {
+            self.key = key;
+            self.cover = None;
+            self.tries = 4;                     // okladka pojawia sie chwile po zmianie utworu
+        }
+        if self.tries > 0 && self.cover.is_none() {
+            self.tries -= 1;
+            self.cover = read_cover(&s);
+        }
+        Some(Track { title, artist, cover: self.cover.clone(), playing, pos: pos.clamp(0.0, end.max(0.0)), end: end.max(0.0) })
+    }
+}

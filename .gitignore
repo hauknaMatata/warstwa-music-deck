@@ -1,0 +1,9 @@
+vendor_secret/
+firmware/warstwa_deck/device_identity.h
+*.pem
+.venv/
+build/
+dist/
+app-rs/target/
+stara_apka_skrot/
+__pycache__/
