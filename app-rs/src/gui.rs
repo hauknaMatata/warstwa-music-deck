@@ -107,10 +107,10 @@ impl App {
             .with_tooltip(TITLE).build().map_err(|e| crate::log(&format!("tray: {e}"))).ok();
 
         let (c1, open_id, quit_id, st) = (ctx.clone(), open_item.id().clone(), quit_item.id().clone(), state.clone());
-        MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
             if ev.id == open_id { show(&c1); }
             if ev.id == quit_id { st.lock().unwrap().stop = true; c1.request_repaint(); }
-        }));
+        })));
         let c2 = ctx.clone();
         TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
