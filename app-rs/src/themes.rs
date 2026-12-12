@@ -4,6 +4,7 @@ use image::RgbImage;
 use crate::graphics::{CRYSTAL, SKULL, STAR};
 use crate::render::{Canvas, Rgb, W, H, fit_square, mix, t};
 
+#[derive(Clone)]
 pub struct Track {
     pub title: String,
     pub artist: String,

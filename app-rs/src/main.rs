@@ -5,6 +5,7 @@
 #![windows_subsystem = "windows"]
 
 mod device;
+mod gui;
 mod graphics;
 mod media;
 mod render;
@@ -17,8 +18,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, TrayIconBuilder};
+use tray_icon::Icon;
 
 use device::{Deck, DeckError, Event};
 use settings::Settings;
@@ -28,19 +28,21 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_NAME: &str = "WarstwaMusicDeck";
 
 #[derive(Clone, PartialEq)]
-enum Status { Searching, Connected(String), NotGenuine }
+pub enum Status { Searching, Connected(String), NotGenuine }
 
-struct Shared {
+pub struct Shared {
     settings: Settings,
     status: Status,
     redraw: bool,                 // przerysuj caly ekran przy nastepnej klatce
     lang_to_deck: Option<Lang>,   // jezyk do wyslania na deck
     stop: bool,
+    track: Option<Track>,         // co teraz gra (watek media)
+    track_ver: u64,               // rosnie przy kazdej zmianie utworu/pozycji
 }
 
-type State = Arc<Mutex<Shared>>;
+pub type State = Arc<Mutex<Shared>>;
 
-fn log(msg: &str) {
+pub fn log(msg: &str) {
     let dir = settings::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("warstwa.log");
@@ -61,7 +63,7 @@ fn press(vk: u16) {
     }
 }
 
-fn set_lang(state: &State, lang: Lang, from_deck: bool) {
+pub fn set_lang(state: &State, lang: Lang, from_deck: bool) {
     let mut s = state.lock().unwrap();
     if s.settings.lang != lang {
         s.settings.lang = lang;
@@ -71,7 +73,7 @@ fn set_lang(state: &State, lang: Lang, from_deck: bool) {
     }
 }
 
-fn set_theme(state: &State, theme: &str) {
+pub fn set_theme(state: &State, theme: &str) {
     let mut s = state.lock().unwrap();
     s.settings.theme = theme.to_string();
     s.redraw = true;
@@ -82,8 +84,8 @@ fn set_status(state: &State, st: Status) {
     state.lock().unwrap().status = st;
 }
 
-// ---------------- watek decka ----------------
-fn worker(state: State) {
+// ---------------- watek "co teraz gra" ----------------
+fn media_worker(state: State) {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
@@ -93,6 +95,22 @@ fn worker(state: State) {
             Err(e) => { log(&format!("media: {e}")); std::thread::sleep(Duration::from_secs(3)); }
         }
     };
+    let mut last = String::new();
+    while !state.lock().unwrap().stop {
+        let t = np.get();
+        let key = t.as_ref().map(|t| format!("{}|{}|{}|{}", t.title, t.artist, t.playing, t.pos as i64)).unwrap_or_default();
+        if key != last {
+            let mut s = state.lock().unwrap();
+            s.track = t;
+            s.track_ver += 1;
+            last = key;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+// ---------------- watek decka ----------------
+fn worker(state: State) {
     let mut rejected: HashMap<String, Instant> = HashMap::new();
     let st2 = state.clone();
     let mut on_event = move |e: Event| match e {
@@ -112,7 +130,7 @@ fn worker(state: State) {
             continue;
         };
         let res = Deck::open(&port, &vendor_public::VENDOR_PUBLIC_KEY, &mut on_event)
-            .and_then(|mut deck| session(&state, &mut deck, &mut np, &mut on_event));
+            .and_then(|mut deck| session(&state, &mut deck, &mut on_event));
         match res {
             Err(DeckError::NotGenuine(why)) => {
                 rejected.insert(port.clone(), Instant::now());
@@ -129,21 +147,20 @@ fn worker(state: State) {
     }
 }
 
-fn session(state: &State, deck: &mut Deck, np: &mut media::NowPlaying, on_event: &mut dyn FnMut(Event)) -> Result<(), DeckError> {
+fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> Result<(), DeckError> {
     set_status(state, Status::Connected(deck.device_id.clone()));
     log(&format!("polaczono {}", deck.device_id));
     let en = state.lock().unwrap().settings.lang == Lang::En;
     deck.set_language(en)?;
     let mut last: Option<Vec<u16>> = None;
     loop {
-        let (theme, lang, to_deck) = {
+        let (theme, lang, to_deck, track) = {
             let mut s = state.lock().unwrap();
             if s.stop { return Ok(()); }
             if s.redraw { s.redraw = false; last = None; }
-            (s.settings.theme.clone(), s.settings.lang, s.lang_to_deck.take())
+            (s.settings.theme.clone(), s.settings.lang, s.lang_to_deck.take(), s.track.clone())
         };
         if let Some(l) = to_deck { deck.set_language(l == Lang::En)?; }
-        let track: Option<Track> = np.get();
         let frame = themes::render(&theme, track.as_ref(), lang).rgb565();
         if let Some(rect) = device::dirty(&frame, last.as_deref()) {
             deck.send(&frame, rect, on_event)?;
@@ -161,138 +178,70 @@ fn exe() -> String {
     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
 }
 
-fn autostart_enabled() -> bool {
-    let hk = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
-    hk.open_subkey(RUN_KEY).and_then(|k| k.get_value::<String, _>(RUN_NAME))
-        .map(|v| v == format!("\"{}\"", exe())).unwrap_or(false)
+fn autostart_cmd() -> String {
+    format!("\"{}\" --tray", exe())
 }
 
-fn set_autostart(on: bool) {
+pub fn autostart_enabled() -> bool {
+    let hk = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    hk.open_subkey(RUN_KEY).and_then(|k| k.get_value::<String, _>(RUN_NAME))
+        .map(|v| v == autostart_cmd()).unwrap_or(false)
+}
+
+pub fn set_autostart(on: bool) {
     let hk = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     if let Ok(k) = hk.open_subkey_with_flags(RUN_KEY, winreg::enums::KEY_SET_VALUE) {
-        let _ = if on { k.set_value(RUN_NAME, &format!("\"{}\"", exe())) } else { k.delete_value(RUN_NAME) };
+        let _ = if on { k.set_value(RUN_NAME, &autostart_cmd()) } else { k.delete_value(RUN_NAME) };
     }
 }
 
-// ---------------- ikonka i menu ----------------
-fn tray_icon() -> Icon {
+// ---------------- ikonka ----------------
+/// Czaszka na ciemnym tle, 128x128 - ikonka okna, zasobnika i grafika instalatora.
+pub fn logo_image() -> image::RgbImage {
     let mut c = render::Canvas::new((10, 6, 18));
     c.graphic(graphics::SKULL, 148.0, 120.0, 8.0, (255, 46, 151));
-    let img = image::imageops::crop_imm(&c.to_rgb(), 84, 56, 128, 128).to_image();
-    let rgba: Vec<u8> = img.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+    image::imageops::crop_imm(&c.to_rgb(), 84, 56, 128, 128).to_image()
+}
+
+pub fn tray_icon() -> Icon {
+    let rgba: Vec<u8> = logo_image().pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
     Icon::from_rgba(rgba, 128, 128).expect("ikona")
 }
 
+/// Druga kopia apki nie startuje - zamiast tego pokazuje okno pierwszej.
 fn single_instance() -> bool {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow};
     unsafe {
         let _ = CreateMutexW(None, false, windows::core::w!("Local\\WarstwaMusicDeck"));
-        GetLastError() != ERROR_ALREADY_EXISTS
+        if GetLastError() != ERROR_ALREADY_EXISTS { return true; }
+        if let Ok(h) = FindWindowW(windows::core::PCWSTR::null(), &windows::core::HSTRING::from(gui::TITLE)) {
+            let _ = ShowWindow(h, SW_SHOW);
+            let _ = ShowWindow(h, SW_RESTORE);
+            let _ = SetForegroundWindow(h);
+        }
+        false
     }
 }
 
-fn status_text(st: &Status, lang: Lang) -> String {
-    let pl = lang == Lang::Pl;
-    match st {
-        Status::Searching => if pl { "szukam decka..." } else { "looking for deck..." }.into(),
-        Status::Connected(id) => format!("{} {id}", if pl { "polaczono:" } else { "connected:" }),
-        Status::NotGenuine => if pl { "to nie jest oryginalny deck" } else { "not a genuine deck" }.into(),
-    }
-}
-
-fn run_tray(state: State) {
-    let lang0 = state.lock().unwrap().settings.lang;
-    let status = MenuItem::new(status_text(&Status::Searching, lang0), false, None);
-    let theme_items: Vec<(String, CheckMenuItem)> = THEMES.iter().map(|(k, pl, en)| {
-        let cur = state.lock().unwrap().settings.theme == *k;
-        (k.to_string(), CheckMenuItem::new(if lang0 == Lang::Pl { *pl } else { *en }, true, cur, None))
-    }).collect();
-    let theme_menu = Submenu::new("", true);
-    for (_, it) in &theme_items { let _ = theme_menu.append(it); }
-    let pl_item = CheckMenuItem::new("Polski", true, lang0 == Lang::Pl, None);
-    let en_item = CheckMenuItem::new("English", true, lang0 == Lang::En, None);
-    let lang_menu = Submenu::new("", true);
-    let _ = lang_menu.append(&pl_item);
-    let _ = lang_menu.append(&en_item);
-    let auto = CheckMenuItem::new("", true, autostart_enabled(), None);
-    let quit = MenuItem::new("", true, None);
-    let menu = Menu::new();
-    let sep1 = PredefinedMenuItem::separator();
-    let sep2 = PredefinedMenuItem::separator();
-    let _ = menu.append(&status);
-    let _ = menu.append(&sep1);
-    let _ = menu.append(&theme_menu);
-    let _ = menu.append(&lang_menu);
-    let _ = menu.append(&auto);
-    let _ = menu.append(&sep2);
-    let _ = menu.append(&quit);
-
-    let relabel = |lang: Lang| {
-        let pl = lang == Lang::Pl;
-        theme_menu.set_text(if pl { "Motyw" } else { "Theme" });
-        lang_menu.set_text(if pl { "Jezyk" } else { "Language" });
-        auto.set_text(if pl { "Uruchamiaj z Windows" } else { "Start with Windows" });
-        quit.set_text(if pl { "Zamknij" } else { "Quit" });
-        for ((_, it), (_, p, e)) in theme_items.iter().zip(THEMES.iter()) { it.set_text(if pl { *p } else { *e }); }
-        pl_item.set_checked(pl);
-        en_item.set_checked(!pl);
-    };
-    relabel(lang0);
-
-    let _tray = TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_icon(tray_icon())
-        .with_tooltip("Warstwa Music Deck").build().expect("tray");
-    let mut shown = (Status::Searching, lang0, state.lock().unwrap().settings.theme.clone());
-    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
-    loop {
-        unsafe {
-            let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-        while let Ok(ev) = MenuEvent::receiver().try_recv() {
-            if ev.id == *quit.id() {
-                state.lock().unwrap().stop = true;
-                return;
-            } else if ev.id == *pl_item.id() {
-                set_lang(&state, Lang::Pl, false);
-            } else if ev.id == *en_item.id() {
-                set_lang(&state, Lang::En, false);
-            } else if ev.id == *auto.id() {
-                set_autostart(!autostart_enabled());
-            } else if let Some((k, _)) = theme_items.iter().find(|(_, it)| ev.id == *it.id()) {
-                set_theme(&state, k);
-            }
-        }
-        let now = {
-            let s = state.lock().unwrap();
-            (s.status.clone(), s.settings.lang, s.settings.theme.clone())
-        };
-        if now != shown {
-            status.set_text(status_text(&now.0, now.1));
-            if now.1 != shown.1 { relabel(now.1); }
-            shown = now;
-        }
-        // stan zaznaczen zawsze zgodny z ustawieniami (klikniecie przelacza je samo)
-        for (k, it) in &theme_items { it.set_checked(*k == shown.2); }
-        pl_item.set_checked(shown.1 == Lang::Pl);
-        en_item.set_checked(shown.1 == Lang::En);
-        auto.set_checked(autostart_enabled());
-        std::thread::sleep(Duration::from_millis(50));
-    }
+/// Grafiki kreatora instalacji (Inno Setup): duza 164x314 i mala 55x55, BMP.
+fn installer_art(dir: &str) {
+    let mut c = render::Canvas::new((12, 9, 18));
+    c.graphic(graphics::SKULL, 148.0, 92.0, 5.0, (255, 46, 151));
+    c.text(148.0, 178.0, "WARSTWA", render::t("impact.ttf", 34.0), (240, 236, 248), "mm");
+    c.text(148.0, 208.0, "music deck", render::t("segoeui.ttf", 18.0), (255, 46, 151), "mm");
+    let mut big = image::RgbImage::from_pixel(164, 314, image::Rgb([12, 9, 18]));
+    image::imageops::replace(&mut big, &image::imageops::crop_imm(&c.to_rgb(), 66, 0, 164, 240).to_image(), 0, 30);
+    big.save(format!("{dir}/wizard.bmp")).expect("wizard.bmp");
+    image::imageops::resize(&logo_image(), 55, 55, image::imageops::FilterType::Lanczos3)
+        .save(format!("{dir}/wizard_small.bmp")).expect("wizard_small.bmp");
 }
 
 // ---------------- podglad motywow (bez decka) ----------------
 fn preview(path: &str) {
-    let mut cover = image::RgbImage::new(300, 300);
-    for (x, y, p) in cover.enumerate_pixels_mut() {
-        p.0 = [(x * 255 / 299) as u8, (y * 255 / 299) as u8, 200];
-    }
-    let demo = Track { title: "Nocna jazda".into(), artist: "Wykonawca Testowy".into(), cover: Some(cover),
-                       playing: true, pos: 75.0, end: 220.0 };
-    let long = Track { title: "Bardzo dlugi tytul utworu ktory sie nie zmiesci".into(), cover: None, playing: false, ..demo.clone_track() };
+    let demo = demo_track();
+    let long = Track { title: "Bardzo dlugi tytul utworu ktory sie nie zmiesci".into(), cover: None, playing: false, ..demo.clone() };
     let mut sheet = image::RgbImage::from_pixel(3 * 306, THEMES.len() as u32 * 250, image::Rgb([60, 60, 60]));
     for (j, (k, _, _)) in THEMES.iter().enumerate() {
         let views = [themes::render(k, Some(&demo), Lang::Pl), themes::render(k, Some(&long), Lang::En), themes::render(k, None, Lang::Pl)];
@@ -303,24 +252,41 @@ fn preview(path: &str) {
     sheet.save(path).expect("zapis podgladu");
 }
 
-impl Track {
-    fn clone_track(&self) -> Track {
-        Track { title: self.title.clone(), artist: self.artist.clone(), cover: self.cover.clone(),
-                playing: self.playing, pos: self.pos, end: self.end }
+/// Przykladowy utwor do podgladu motywow, gdy nic nie gra.
+pub fn demo_track() -> Track {
+    let mut cover = image::RgbImage::new(300, 300);
+    for (x, y, p) in cover.enumerate_pixels_mut() {
+        p.0 = [(x * 255 / 299) as u8, (y * 255 / 299) as u8, 200];
     }
+    Track { title: "Nocna jazda".into(), artist: "Warstwa".into(), cover: Some(cover), playing: true, pos: 75.0, end: 220.0 }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 3 && args[1] == "--preview" {
-        preview(&args[2]);
-        return;
-    }
+    if args.len() == 3 && args[1] == "--preview" { preview(&args[2]); return; }
+    if args.len() == 3 && args[1] == "--installer-art" { installer_art(&args[2]); return; }
     if !single_instance() { return; }
     let state: State = Arc::new(Mutex::new(Shared {
         settings: Settings::load(), status: Status::Searching, redraw: true, lang_to_deck: None, stop: false,
+        track: None, track_ver: 0,
     }));
-    let w = state.clone();
+    let (m, w) = (state.clone(), state.clone());
+    std::thread::spawn(move || media_worker(m));
     std::thread::spawn(move || worker(w));
-    run_tray(state);
+
+    let logo = logo_image();
+    let icon = eframe::egui::IconData {
+        rgba: logo.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect(), width: 128, height: 128,
+    };
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default().with_title(gui::TITLE).with_inner_size(gui::SIZE)
+            .with_resizable(false).with_maximize_button(false).with_icon(icon),
+        ..Default::default()
+    };
+    let hidden = args.iter().any(|a| a == "--tray");
+    let st = state.clone();
+    if let Err(e) = eframe::run_native(gui::TITLE, options, Box::new(move |cc| Ok(Box::new(gui::App::new(cc, st, hidden))))) {
+        log(&format!("okno: {e}"));
+    }
+    state.lock().unwrap().stop = true;
 }

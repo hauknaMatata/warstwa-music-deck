@@ -8,23 +8,41 @@ jobs:
     runs-on: windows-latest
     env:
       HAS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
-    defaults:
-      run:
-        working-directory: app-rs
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app-rs
       - name: Testy
+        working-directory: app-rs
         run: cargo test --release
       - name: Kompilacja
+        working-directory: app-rs
         run: cargo build --release
-      - name: Podglad motywow
-        run: |
-          Start-Process -Wait -FilePath target\release\warstwa_music_deck.exe -ArgumentList '--preview', "$PWD\..\podglad_motywow_rust.png"
-          Copy-Item target\release\warstwa_music_deck.exe "..\Warstwa Music Deck.exe"
+      - name: Grafiki i podglad
         shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist-ci, installer\art | Out-Null
+          Copy-Item app-rs\target\release\warstwa_music_deck.exe "dist-ci\Warstwa Music Deck.exe"
+          $exe = "dist-ci\Warstwa Music Deck.exe"
+          Start-Process -Wait $exe -ArgumentList '--installer-art', "$PWD\installer\art"
+          Start-Process -Wait $exe -ArgumentList '--preview', "$PWD\dist-ci\podglad_motywow.png"
+      - name: Zrzut okna apki
+        shell: pwsh
+        run: |
+          $p = Start-Process "dist-ci\Warstwa Music Deck.exe" -PassThru
+          Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\dist-ci\zrzut_okna.png")
+          Get-Content "$env:APPDATA\WarstwaDeck\warstwa.log" -ErrorAction SilentlyContinue
+          if ($p.HasExited) { Write-Host "apka zakonczyla sie: $($p.ExitCode)" } else { Stop-Process $p }
       # Podpis cyfrowy (Azure Trusted Signing) - dziala, gdy w repo sa ustawione sekrety AZURE_*
-      - name: Podpis
+      - name: Podpis apki
         if: env.HAS_SIGNING == 'true'
         uses: azure/trusted-signing-action@v0
         with:
@@ -34,14 +52,40 @@ jobs:
           endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
           trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
-          files-folder: ${{ github.workspace }}
+          files-folder: ${{ github.workspace }}\dist-ci
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Instalator
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $ver = (Select-String -Path app-rs\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$ver" installer\warstwa.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Podpis instalatora
+        if: env.HAS_SIGNING == 'true'
+        uses: azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist-ci\installer
           files-folder-filter: exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: warstwa-music-deck
           path: |
-            Warstwa Music Deck.exe
-            podglad_motywow_rust.png
+            dist-ci/installer/Warstwa_Music_Deck_Setup.exe
+            dist-ci/Warstwa Music Deck.exe
+            dist-ci/*.png
+            installer/art/*.bmp

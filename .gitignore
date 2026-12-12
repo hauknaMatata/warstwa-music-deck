@@ -7,3 +7,5 @@ dist/
 app-rs/target/
 stara_apka_skrot/
 __pycache__/
+dist-ci/
+installer/art/
