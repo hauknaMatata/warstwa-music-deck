@@ -227,7 +227,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
         self.refresh();
-        ctx.request_repaint_after(Duration::from_millis(if self.animating { 40 } else { 250 }));
+        ctx.request_repaint_after(Duration::from_millis(if self.animating { 16 } else { 250 }));
 
         let (status, theme, lang, light) = {
             let s = self.state.lock().unwrap();

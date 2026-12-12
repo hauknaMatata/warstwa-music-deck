@@ -1,5 +1,5 @@
 // Warstwa Music Deck - firmware. ESP32 D1 mini (MiniKit) + ekran 2.01" ST7789 240x296 (poziomo) + 3 klawisze.
-// Protokol z apka: patrz app/device.py.
+// Protokol z apka: patrz app-rs/src/device.rs (2 Mbit/s; "WR"/"WS" = naklejka plyty krecona przez deck).
 // Menu jezyka: przytrzymaj 1 i 3 naraz przez 10 s; srodkowy (2) zmienia wybor; znowu 1+3 przez 10 s = zapisz.
 // Biblioteki: "Adafruit ST7735 and ST7789 Library" + "Adafruit GFX Library". Plytka: "MH ET LIVE ESP32MiniKit".
 // NIE wgrywac recznie: tozsamosc decka (device_identity.h) dodaje vendor_tools/vendor_tool.py provision.
@@ -20,7 +20,7 @@
 
 const int KEY[3] = {32, 33, 25};          // od lewej: 1, 2, 3
 const char KEYCODE[3] = {'A', 'B', 'C'};  // poprzedni, play/pauza, nastepny
-const uint32_t BAUD = 921600;
+const uint32_t BAUD = 2000000;          // to samo w app-rs/src/device.rs
 const int CHUNK = 1024;                   // pikseli na kawalek, tak samo jak CHUNK w device.py
 const int W = 296, H = 240;
 // ustawienia pod ten ekran 2.01" (sprawdzone na zdjeciach):
@@ -53,6 +53,14 @@ uint8_t lang = 0, sel = 0;                // 0 = polski, 1 = english
 bool menuOpen = false, menuToggle = false, menuDirty = false, langChanged = false;
 bool comboUsed = false, comboFired = false;
 uint32_t comboStart = 0;
+
+// Krecaca sie naklejka plyty (motyw Winyl): apka wysyla ja raz, deck obraca sama ~30 klatek/s.
+const int SPIN_MAX = 80;
+uint16_t spinSrc[SPIN_MAX * SPIN_MAX], spinOut[SPIN_MAX * SPIN_MAX];
+int spinX = 0, spinY = 0, spinD = 0;
+int16_t spinSpeed = 0;                    // stopnie na sekunde, 0 = stoi
+float spinAngle = 0;
+uint32_t spinT = 0;
 
 // klawisz 2 od razu; 1 i 3 po puszczeniu, zeby trzymanie 1+3 nie przelaczalo utworow
 void pollKeys() {
@@ -157,6 +165,60 @@ void receiveFrame() {
     Serial.write('K');
   }
   if (draw) tft.endWrite();
+  // klatka zamalowala naklejke - od razu narysuj ja pod aktualnym katem
+  if (draw && spinD && x < spinX + spinD && spinX < x + w && y < spinY + spinD && spinY < y + h) drawSpin();
+}
+
+// RGB565 (bajty jak z apki) -> skladowe i z powrotem, do wygladzania obrotu
+static inline void unpack(uint16_t c, int &r, int &g, int &b) { r = c >> 11; g = (c >> 5) & 63; b = c & 31; }
+
+void drawSpin() {
+  if (spinD == 0 || menuOpen) return;
+  float a = spinAngle * DEG_TO_RAD, sn = sinf(a), cs = cosf(a);
+  float c = (spinD - 1) / 2.0f, r2 = (spinD / 2.0f) * (spinD / 2.0f);
+  for (int y = 0; y < spinD; y++) {
+    for (int x = 0; x < spinD; x++) {
+      float dx = x - c, dy = y - c;
+      int i = y * spinD + x;
+      if (dx * dx + dy * dy > r2) { spinOut[i] = spinSrc[i]; continue; }   // poza naklejka: rowki stoja
+      float sx = c + dx * cs + dy * sn, sy = c - dx * sn + dy * cs;
+      int x0 = constrain((int)sx, 0, spinD - 1), y0 = constrain((int)sy, 0, spinD - 1);
+      int x1 = min(x0 + 1, spinD - 1), y1 = min(y0 + 1, spinD - 1);
+      float fx = constrain(sx - x0, 0.0f, 1.0f), fy = constrain(sy - y0, 0.0f, 1.0f);
+      int r[4], g[4], b[4];
+      unpack(spinSrc[y0 * spinD + x0], r[0], g[0], b[0]);
+      unpack(spinSrc[y0 * spinD + x1], r[1], g[1], b[1]);
+      unpack(spinSrc[y1 * spinD + x0], r[2], g[2], b[2]);
+      unpack(spinSrc[y1 * spinD + x1], r[3], g[3], b[3]);
+      float w0 = (1 - fx) * (1 - fy), w1 = fx * (1 - fy), w2 = (1 - fx) * fy, w3 = fx * fy;
+      int rr = r[0] * w0 + r[1] * w1 + r[2] * w2 + r[3] * w3 + 0.5f;
+      int gg = g[0] * w0 + g[1] * w1 + g[2] * w2 + g[3] * w3 + 0.5f;
+      int bb = b[0] * w0 + b[1] * w1 + b[2] * w2 + b[3] * w3 + 0.5f;
+      spinOut[i] = (rr << 11) | (gg << 5) | bb;
+    }
+  }
+  tft.startWrite();
+  tft.setAddrWindow(spinX, spinY, spinD, spinD);
+  tft.writePixels(spinOut, spinD * spinD);
+  tft.endWrite();
+}
+
+// "WR" x y d (uint16) + d*d pikseli (kawalki z 'K'); d = 0 wylacza krecenie
+void receiveSpin() {
+  uint16_t r[3];
+  if (!readExact((uint8_t *)r, 6)) return;
+  int x = r[0], y = r[1], d = r[2];
+  if (d == 0) { spinD = 0; spinSpeed = 0; return; }
+  if (d > SPIN_MAX || x + d > W || y + d > H) return;
+  int32_t left = (int32_t)d * d, at = 0;
+  while (left > 0) {
+    int n = min((int32_t)CHUNK, left);
+    if (!readExact((uint8_t *)(spinSrc + at), n * 2)) { spinD = 0; return; }
+    at += n; left -= n;
+    Serial.write('K');
+  }
+  spinX = x; spinY = y; spinD = d;
+  drawSpin();
 }
 
 void setup() {
@@ -187,10 +249,18 @@ void loop() {
     }
   }
   if (menuOpen && menuDirty) { menuDirty = false; drawMenu(); }
+  uint32_t now = millis();
+  if (spinD && spinSpeed && now - spinT >= 33) {
+    spinAngle = fmodf(spinAngle + spinSpeed * (now - spinT) / 1000.0f, 360.0f);
+    spinT = now;
+    drawSpin();
+  } else if (!spinSpeed) spinT = now;
   if (Serial.available() && Serial.read() == 'W') {
     uint8_t c;
     if (!readExact(&c, 1)) return;
     if (c == 'F') receiveFrame();
+    else if (c == 'R') receiveSpin();
+    else if (c == 'S') { int16_t v; if (readExact((uint8_t *)&v, 2)) spinSpeed = v; }
     else if (c == 'A') authenticate();
     else if (c == 'L' && readExact(&c, 1) && (c == 'P' || c == 'E')) {
       uint8_t l = c == 'E';

@@ -155,6 +155,8 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
     let mut last: Option<Vec<u16>> = None;
     let mut anim = themes::Anim::default();
     let mut t_prev = Instant::now();
+    let mut spin_src: Option<Vec<u16>> = None;   // naklejka, ktora deck teraz kreci
+    let mut spin_speed: Option<i16> = None;
     loop {
         let (theme, lang, to_deck, track) = {
             let mut s = state.lock().unwrap();
@@ -164,15 +166,40 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
         };
         if let Some(l) = to_deck { deck.set_language(l == Lang::En)?; }
         let playing = track.as_ref().map(|t| t.playing).unwrap_or(false);
-        let moving = anim.step(playing, t_prev.elapsed().as_secs_f32()) && themes::animated(&theme);
+        let vinyl = themes::animated(&theme);
+        anim.step(playing, t_prev.elapsed().as_secs_f32());
         t_prev = Instant::now();
-        let frame = themes::render(&theme, track.as_ref(), lang, &anim).rgb565();
+        let moving = vinyl && anim.arm > 0.0 && anim.arm < 1.0;   // przez USB idzie tylko ruch ramienia
+        // naklejke rysujemy pod katem 0 - kreci ja sam deck
+        let frame = themes::render(&theme, track.as_ref(), lang, &themes::Anim { angle: 0.0, arm: anim.arm }).rgb565();
+        let want = vinyl.then(|| {
+            let (x, y, d) = themes::VINYL_LABEL;
+            (0..d as usize).flat_map(|r| {
+                let start = (y as usize + r) * render::W as usize + x as usize;
+                frame[start..start + d as usize].to_vec()
+            }).collect::<Vec<u16>>()
+        });
+        if want != spin_src {
+            let (x, y, d) = if want.is_some() { themes::VINYL_LABEL } else { (0, 0, 0) };
+            deck.set_spinner(x, y, d, want.as_deref().unwrap_or(&[]), on_event)?;
+            spin_src = want;
+        }
+        let speed = if vinyl && playing { 120 } else { 0 };
+        if Some(speed) != spin_speed {
+            deck.spin_speed(speed)?;
+            spin_speed = Some(speed);
+        }
         for rect in device::dirty_rects(&frame, last.as_deref()) {
             deck.send(&frame, rect, on_event)?;
         }
         last = Some(frame);
-        // animacja: kolejna klatka od razu; inaczej 0.5 s. Klawisze co 50 ms.
-        for _ in 0..if moving { 1 } else { 10 } {
+        // ruch ramienia: kolejna klatka od razu; inaczej 0.5 s. Klawisze co 50 ms.
+        if moving {
+            deck.poll(on_event)?;
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        for _ in 0..10 {
             deck.poll(on_event)?;
             std::thread::sleep(Duration::from_millis(50));
         }

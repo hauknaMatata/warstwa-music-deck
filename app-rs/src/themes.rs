@@ -51,6 +51,9 @@ impl Anim {
     }
 }
 
+/// Naklejka plyty w motywie Winyl: (x, y, bok). Deck obraca ja sam.
+pub const VINYL_LABEL: (u16, u16, u16) = (56, 60, 72);
+
 /// Czy motyw ma animacje (wtedy klatki wysylamy czesciej).
 pub fn animated(theme: &str) -> bool { theme == "vinyl" }
 

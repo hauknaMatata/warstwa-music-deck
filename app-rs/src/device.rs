@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::render::{H, W};
 
-pub const BAUD: u32 = 921_600;
+pub const BAUD: u32 = 2_000_000;              // to samo w firmware
 pub const CHUNK: usize = 1024;                 // pikseli; to samo w firmware
 const CERT_PREFIX: &[u8] = b"WARSTWA-DEV-v1";
 const AUTH_PREFIX: &[u8] = b"WARSTWA-AUTH-v1";
@@ -126,7 +126,27 @@ impl Deck {
         }
         let mut head = b"WF".to_vec();
         for v in [x, y, w, h] { head.extend_from_slice(&v.to_le_bytes()); }
-        self.port.write_all(&head)?;
+        self.send_pixels(&head, &data, on_event)
+    }
+
+    /// Naklejka plyty d x d w (x, y), ktora deck sam obraca; d = 0 wylacza.
+    pub fn set_spinner(&mut self, x: u16, y: u16, d: u16, px: &[u16], on_event: &mut dyn FnMut(Event)) -> Result<(), DeckError> {
+        let mut head = b"WR".to_vec();
+        for v in [x, y, d] { head.extend_from_slice(&v.to_le_bytes()); }
+        let data: Vec<u8> = px.iter().flat_map(|p| p.to_le_bytes()).collect();
+        self.send_pixels(&head, &data, on_event)
+    }
+
+    /// Predkosc obrotu naklejki w stopniach na sekunde (0 = stoi).
+    pub fn spin_speed(&mut self, deg_per_s: i16) -> Result<(), DeckError> {
+        let mut m = b"WS".to_vec();
+        m.extend_from_slice(&deg_per_s.to_le_bytes());
+        self.port.write_all(&m)?;
+        Ok(())
+    }
+
+    fn send_pixels(&mut self, head: &[u8], data: &[u8], on_event: &mut dyn FnMut(Event)) -> Result<(), DeckError> {
+        self.port.write_all(head)?;
         for chunk in data.chunks(CHUNK * 2) {
             self.port.write_all(chunk)?;
             loop {                               // czekamy na 'K'; po drodze moga przyjsc klawisze
