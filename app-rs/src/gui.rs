@@ -259,6 +259,28 @@ impl eframe::App for App {
         p.circle_filled(pos2(pill.left() + 20.0, pill.center().y), 5.0, dot);
         p.text(pos2(pill.left() + 34.0, pill.center().y), Align2::LEFT_CENTER, st, sf, pal.text);
 
+        // ---- aktualizacja (tylko gdy na GitHubie jest nowsza wersja) ----
+        let upd = self.state.lock().unwrap().update.clone();
+        let label_upd = match &upd {
+            crate::update::Upd::None => None,
+            crate::update::Upd::Available(r) => Some(format!("{} v{}", tr(lang, "Aktualizuj do", "Update to"), r.version)),
+            crate::update::Upd::Busy => Some(tr(lang, "Pobieram aktualizację…", "Downloading update…").to_string()),
+            crate::update::Upd::Failed(_) => Some(tr(lang, "Nie udało się — spróbuj ponownie", "Update failed — try again").to_string()),
+        };
+        if let Some(text) = label_upd {
+            let bf = font("bold", 14.0);
+            let bw = p.layout_no_wrap(text.clone(), bf.clone(), TEXT).size().x + 32.0;
+            let br = Rect::from_min_size(pos2(pill.left() - 12.0 - bw, pill.top()), vec2(bw, 36.0));
+            let busy = upd == crate::update::Upd::Busy;
+            let resp = ui.interact(br, Id::new("update"), if busy { Sense::hover() } else { Sense::click() });
+            let fill = if matches!(upd, crate::update::Upd::Failed(_)) { RED } else { pal.accent };
+            p.rect_filled(br, 18.0, if resp.hovered() { fill.gamma_multiply(0.85) } else { fill });
+            p.text(br.center(), Align2::CENTER_CENTER, text, bf, Color32::WHITE);
+            if resp.on_hover_cursor(if busy { CursorIcon::Progress } else { CursorIcon::PointingHand }).clicked() {
+                crate::start_update(&self.state);
+            }
+        }
+
         // ---- podglad decka ----
         let card = Rect::from_min_size(at(24.0, 76.0), vec2(460.0, 476.0));
         p.rect_filled(card, 18.0, pal.panel);

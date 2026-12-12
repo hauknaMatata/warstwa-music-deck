@@ -32,6 +32,15 @@ def pub_bytes(key):
     return key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
 
 
+def cmd_sign_release(a):
+    """Podpis instalatora dla aktualizacji w apce (app-rs/src/update.rs sprawdza go kluczem publicznym)."""
+    with open(a.file, "rb") as f:
+        sig = load_vendor().sign(f.read(), ec.ECDSA(hashes.SHA256()))
+    with open(a.file + ".sig", "wb") as f:
+        f.write(sig)
+    print("podpisano:", a.file + ".sig")
+
+
 def load_vendor():
     if not os.path.exists(VENDOR_KEY):
         sys.exit("brak klucza sprzedawcy - najpierw: python vendor_tool.py init")
@@ -126,5 +135,7 @@ if __name__ == "__main__":
     p = sub.add_parser("provision"); p.add_argument("--port", required=True)
     p = sub.add_parser("reflash"); p.add_argument("--id", required=True); p.add_argument("--port", required=True)
     sub.add_parser("selftest")
+    p = sub.add_parser("sign-release"); p.add_argument("file")
     a = ap.parse_args()
-    {"init": cmd_init, "provision": cmd_provision, "reflash": cmd_reflash, "selftest": lambda _: selftest()}[a.cmd](a)
+    {"init": cmd_init, "provision": cmd_provision, "reflash": cmd_reflash, "selftest": lambda _: selftest(),
+     "sign-release": cmd_sign_release}[a.cmd](a)

@@ -11,6 +11,7 @@ mod media;
 mod render;
 mod settings;
 mod themes;
+mod update;
 mod vendor_public;
 
 use std::collections::HashMap;
@@ -38,6 +39,7 @@ pub struct Shared {
     stop: bool,
     track: Option<Track>,         // co teraz gra (watek media)
     track_ver: u64,               // rosnie przy kazdej zmianie utworu/pozycji
+    pub update: update::Upd,      // nowa wersja na GitHubie
 }
 
 pub type State = Arc<Mutex<Shared>>;
@@ -393,6 +395,23 @@ pub fn demo_track() -> Track {
     Track { title: "Nocna jazda".into(), artist: "Warstwa".into(), cover: Some(cover), playing: true, pos: 75.0, end: 220.0 }
 }
 
+/// Przycisk "Aktualizuj": pobiera i uruchamia instalator w tle.
+pub fn start_update(state: &State) {
+    let r = {
+        let mut s = state.lock().unwrap();
+        let (update::Upd::Available(r) | update::Upd::Failed(r)) = s.update.clone() else { return };
+        s.update = update::Upd::Busy;
+        r
+    };
+    let st = state.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = update::install(&r) {
+            log(&format!("aktualizacja nieudana: {e}"));
+            st.lock().unwrap().update = update::Upd::Failed(r);
+        }
+    });
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 3 && args[1] == "--preview" { preview(&args[2]); return; }
@@ -400,11 +419,19 @@ fn main() {
     if !single_instance() { return; }
     let state: State = Arc::new(Mutex::new(Shared {
         settings: Settings::load(), status: Status::Searching, redraw: true, lang_to_deck: None, stop: false,
-        track: None, track_ver: 0,
+        track: None, track_ver: 0, update: update::Upd::None,
     }));
     let (m, w) = (state.clone(), state.clone());
     std::thread::spawn(move || media_worker(m));
     std::thread::spawn(move || worker(w));
+    let u = state.clone();
+    std::thread::spawn(move || loop {
+        if let Some(r) = update::check() {
+            let mut s = u.lock().unwrap();
+            if s.update == update::Upd::None { log(&format!("jest nowa wersja {}", r.version)); s.update = update::Upd::Available(r); }
+        }
+        std::thread::sleep(Duration::from_secs(6 * 3600));
+    });
 
     let logo = logo_image();
     let icon = eframe::egui::IconData {

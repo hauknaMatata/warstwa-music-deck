@@ -1,6 +1,6 @@
 [package]
 name = "warstwa_music_deck"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 
 [dependencies]
@@ -14,7 +14,7 @@ serde_json = "1.0.157"
 serialport = "4.10.1"
 tiny-skia = "0.12.0"
 tray-icon = "0.28.0"
-windows = { version = "0.101.0", features = ["ApplicationModel", "ApplicationModel_Activation", "Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams", "Win32_Foundation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_System_Com", "Win32_Storage_Packaging_Appx"] }
+windows = { version = "0.101.0", features = ["ApplicationModel", "ApplicationModel_Activation", "Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams", "Win32_Foundation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_System_Com", "Win32_Storage_Packaging_Appx", "Web_Http", "Web_Http_Headers"] }
 winreg = "0.56.0"
 
 [build-dependencies]
