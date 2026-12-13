@@ -61,7 +61,8 @@ W menu języka **środkowy** klawisz przełącza Polski / English. Przytrzymaj z
   - **Retro**,
   - **Winyl**: płyta kręci się, a igła najeżdża na nią przy odtwarzaniu,
   - **Minimal biały**,
-  - **Minimal czarny**.
+  - **Minimal czarny**,
+  - **Niebieski**.
 - **Język**: Polski / English, na decku i w aplikacji.
 - **Wygląd aplikacji**: Ciemny / Jasny.
 - **Uruchamiaj razem z Windows**: aplikacja startuje sama, schowana obok zegara.
@@ -131,6 +132,7 @@ Aktualizacja jest bezpieczna: deck przyjmuje tylko kompletny, sprawdzony plik. J
   - Vinyl (the record spins while playing)
   - Minimal white
   - Minimal black
+  - Blue
 - Language, light/dark look, start with Windows.
 - Closing the window keeps the app next to the clock. Use **Quit** in the tray icon menu to exit.
 
