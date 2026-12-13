@@ -57,4 +57,4 @@ Budowanie `.exe` po zmianach w apce: polecenie PyInstaller jest w `build_exe.ps1
    cudzych logo.
 
 ## Licencja
-Kod jest open source na licencji MIT (plik `LICENSE`). Klucze sprzedawcy i decków (`vendor_secret/`) nie są częścią repo.
+Kod jest open source na licencji GPL-3.0 (plik `LICENSE`): możesz go używać i zmieniać, ale swoją przerobioną wersję musisz też wydać jako open source na GPL-3.0. Klucze sprzedawcy i decków (`vendor_secret/`) nie są częścią repo.
