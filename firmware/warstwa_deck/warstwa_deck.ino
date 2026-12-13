@@ -14,7 +14,7 @@
 #include "splash.h"            // ekrany startowe PL/EN (vendor_tools/build_splash.py)
 #include <Update.h>
 
-#define FW_VERSION "1.1.1"     // podnies przy kazdym wydaniu (vendor_tool.py publish-firmware)
+#define FW_VERSION "1.1.2"     // podnies przy kazdym wydaniu (vendor_tool.py publish-firmware)
 
 #define TFT_CS   5             // SCL=18, SDA=23 (sprzetowe SPI)
 #define TFT_DC   16
