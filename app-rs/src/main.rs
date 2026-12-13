@@ -98,8 +98,17 @@ fn media_worker(state: State) {
         }
     };
     let mut last = String::new();
+    let mut blank_since: Option<Instant> = None;
     while !state.lock().unwrap().stop {
+        std::thread::sleep(Duration::from_millis(150));
         let t = np.get();
+        // przy zmianie utworu Windows na chwile nie podaje nic - nie mrugamy ekranem "nic nie gra"
+        if !last.is_empty() && t.as_ref().is_none_or(|t| t.title.is_empty()) {
+            if blank_since.get_or_insert_with(Instant::now).elapsed() < Duration::from_secs(3) { continue; }
+        } else {
+            blank_since = None;
+        }
+        if np.waiting_for_cover() { continue; }   // nowy utwor rysujemy raz, od razu z okladka
         let key = t.as_ref().map(|t| format!("{}|{}|{}|{}", t.title, t.artist, t.playing, t.pos as i64)).unwrap_or_default();
         if key != last {
             let mut s = state.lock().unwrap();
@@ -107,7 +116,6 @@ fn media_worker(state: State) {
             s.track_ver += 1;
             last = key;
         }
-        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -159,11 +167,11 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
     let mut spin_src: Option<Vec<u16>> = None;   // naklejka, ktora deck teraz kreci
     let mut spin_speed: Option<i16> = None;
     loop {
-        let (theme, lang, to_deck, track) = {
+        let (theme, lang, to_deck, track, ver) = {
             let mut s = state.lock().unwrap();
             if s.stop { return Ok(()); }
             if s.redraw { s.redraw = false; last = None; }
-            (s.settings.theme.clone(), s.settings.lang, s.lang_to_deck.take(), s.track.clone())
+            (s.settings.theme.clone(), s.settings.lang, s.lang_to_deck.take(), s.track.clone(), s.track_ver)
         };
         if let Some(l) = to_deck { deck.set_language(l == Lang::En)?; }
         let playing = track.as_ref().map(|t| t.playing).unwrap_or(false);
@@ -197,9 +205,11 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
             deck.send(&frame, rect, on_event)?;
         }
         last = Some(frame);
-        for _ in 0..10 {
+        for _ in 0..25 {                          // do 0,5 s, ale nowa klatka od razu po zmianie
             deck.poll(on_event)?;
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(20));
+            let s = state.lock().unwrap();
+            if s.track_ver != ver || s.redraw || s.lang_to_deck.is_some() || s.stop { break; }
         }
     }
 }

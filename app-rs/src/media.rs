@@ -48,6 +48,9 @@ impl NowPlaying {
         Ok(NowPlaying { mgr: Manager::RequestAsync()?.join()?, key: Default::default(), cover: None, tries: 0 })
     }
 
+    /// Nowy utwor, a okladka jeszcze sie nie wczytala (najwyzej kilka prob).
+    pub fn waiting_for_cover(&self) -> bool { self.tries > 0 && self.cover.is_none() }
+
     pub fn get(&mut self) -> Option<Track> {
         // kilka zrodel naraz: bierzemy to, ktore akurat gra
         let sessions = self.mgr.GetSessions().ok()?;
@@ -70,7 +73,7 @@ impl NowPlaying {
         if key != self.key {
             self.key = key;
             self.cover = None;
-            self.tries = 4;                     // okladka pojawia sie chwile po zmianie utworu
+            self.tries = 6;                     // okladka pojawia sie chwile po zmianie utworu (6 x 150 ms)
         }
         if self.tries > 0 && self.cover.is_none() {
             self.tries -= 1;
