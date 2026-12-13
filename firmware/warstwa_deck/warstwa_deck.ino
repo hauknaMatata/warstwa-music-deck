@@ -18,7 +18,7 @@
 #define TFT_RST  17
 #define TFT_BLK  4
 
-const int KEY[3] = {25, 33, 21};          // poprzedni (25), play/pauza (33), nastepny (21) - tak jak przylutowane
+const int KEY[3] = {26, 33, 21};          // poprzedni (26), play/pauza (33), nastepny (21) - tak jak przylutowane
 const char KEYCODE[3] = {'A', 'B', 'C'};  // poprzedni, play/pauza, nastepny
 const uint32_t BAUD = 2000000;          // to samo w app-rs/src/device.rs
 const int CHUNK = 1024;                   // pikseli na kawalek, tak samo jak CHUNK w device.py
