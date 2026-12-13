@@ -22,7 +22,6 @@ VENDOR_KEY = os.path.join(SECRET, "vendor_private.pem")
 DEVICES = os.path.join(SECRET, "devices")
 APP_PUB = os.path.join(ROOT, "app", "vendor_public.py")
 FW_DIR = os.path.join(ROOT, "firmware", "warstwa_deck")
-FW_IDENT = os.path.join(FW_DIR, "device_identity.h")
 CERT_PREFIX = b"WARSTWA-DEV-v1"          # to samo w app/device.py
 CLI = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe")
 FQBN = "esp32:esp32:mhetesp32minikit"
@@ -54,7 +53,7 @@ def cmd_publish(a):
     subprocess.check_call(["gh", "run", "download", run, "-n", "warstwa-music-deck", "-D", tmp], cwd=ROOT)
     exe = os.path.join(tmp, "dist-ci", "installer", "Warstwa_Music_Deck_Setup.exe")
     cmd_sign_release(argparse.Namespace(file=exe))
-    subprocess.check_call(["gh", "release", "create", "v" + ver, exe, exe + ".sig", "-R", RELEASES,
+    subprocess.check_call(["gh", "release", "create", "v" + ver, exe, exe + ".sig", "-R", RELEASES, "--latest",
                            "--title", "Warstwa Music Deck v" + ver, "--notes", a.notes])
     shutil.rmtree(tmp, ignore_errors=True)
     print("wydano v%s - apki pokaza przycisk aktualizacji (sprawdzaja przy starcie i co godzine, same sie instaluja)" % ver)
@@ -104,14 +103,55 @@ def new_identity():
     return dev_id, path
 
 
+def read_identity(path):
+    """bajty z naglowka decka w vendor_secret/devices (DEV_PRIV, DEV_PUB, DEV_CERT)"""
+    with open(path) as f:
+        text = f.read()
+    get = lambda name: bytes(int(x, 16) for x in re.search(name + r"\[\d+\] = \{(.*?)\}", text).group(1).split(","))
+    return get("DEV_PRIV"), get("DEV_PUB"), get("DEV_CERT")
+
+
+def write_identity(path, port):
+    """firmware jest wspolny - klucz decka idzie do jego pamieci NVS przez kabel ("WI"), raz na deck"""
+    import serial, time
+    priv, pub, cert = read_identity(path)
+    s = serial.Serial()
+    s.port, s.baudrate, s.timeout = port, 2000000, 0.2
+    s.dtr = s.rts = False                  # inaczej deck wisi w resecie
+    s.open()
+    time.sleep(3)
+    s.reset_input_buffer()
+    s.write(b"WI" + priv + pub + bytes([len(cert)]) + cert)
+    end = time.time() + 5
+    while time.time() < end:
+        b = s.read(1)
+        if b == b"K": print("klucz decka zapisany"); break
+        if b == b"X": print("deck ma juz klucz - zostawiam"); break
+    else:
+        sys.exit("deck nie potwierdzil zapisu klucza")
+    s.close()
+
+
 def flash(ident_path, port):
-    shutil.copy(ident_path, FW_IDENT)
-    try:
-        r = subprocess.run([CLI, "compile", "--upload", "-p", port, "--fqbn", FQBN, FW_DIR])
-        if r.returncode:
-            sys.exit("blad kompilacji/wgrywania (kod %d)" % r.returncode)
-    finally:
-        os.remove(FW_IDENT)                # klucz nie zostaje w folderze firmware
+    r = subprocess.run([CLI, "compile", "--upload", "-p", port, "--fqbn", FQBN, FW_DIR])
+    if r.returncode:
+        sys.exit("blad kompilacji/wgrywania (kod %d)" % r.returncode)
+    write_identity(ident_path, port)
+
+
+def cmd_publish_firmware(a):
+    """Wspolny firmware dla wszystkich deckow: kompilacja, podpis, wydanie fw-<wersja>. Apki zaproponuja aktualizacje."""
+    with open(os.path.join(FW_DIR, "warstwa_deck.ino"), encoding="utf-8") as f:
+        ver = re.search(r'#define FW_VERSION "(.+?)"', f.read()).group(1)
+    tmp = tempfile.mkdtemp()
+    subprocess.check_call([CLI, "compile", "--fqbn", FQBN, "--build-path", os.path.join(tmp, "b"), FW_DIR])
+    bin_path = os.path.join(tmp, "warstwa_deck.bin")
+    shutil.copy(os.path.join(tmp, "b", "warstwa_deck.ino.bin"), bin_path)
+    cmd_sign_release(argparse.Namespace(file=bin_path))
+    subprocess.check_call(["gh", "release", "create", "fw-" + ver, bin_path, bin_path + ".sig", "-R", RELEASES,
+                           "--latest=false", "--title", "Firmware decka " + ver, "--notes", a.notes])
+    shutil.rmtree(tmp, ignore_errors=True)
+    print("wydano firmware %s - apki pokaza 'zaktualizuj decka'" % ver)
 
 
 def cmd_provision(a):
@@ -155,7 +195,8 @@ if __name__ == "__main__":
     p = sub.add_parser("reflash"); p.add_argument("--id", required=True); p.add_argument("--port", required=True)
     sub.add_parser("selftest")
     p = sub.add_parser("sign-release"); p.add_argument("file")
+    p = sub.add_parser("publish-firmware"); p.add_argument("--notes", default="Nowy firmware decka.")
     p = sub.add_parser("publish"); p.add_argument("--run", default=""); p.add_argument("--notes", default="Nowa wersja aplikacji.")
     a = ap.parse_args()
     {"init": cmd_init, "provision": cmd_provision, "reflash": cmd_reflash, "selftest": lambda _: selftest(),
-     "sign-release": cmd_sign_release, "publish": cmd_publish}[a.cmd](a)
+     "sign-release": cmd_sign_release, "publish": cmd_publish, "publish-firmware": cmd_publish_firmware}[a.cmd](a)

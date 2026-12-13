@@ -6,13 +6,19 @@ use crate::vendor_public::VENDOR_PUBLIC_KEY;
 
 const API: &str = "https://api.github.com/repos/hauknaMatata/warstwa-music-deck-releases/releases/latest";
 const DL: &str = "https://github.com/hauknaMatata/warstwa-music-deck-releases/releases/download/";
+const API_ALL: &str = "https://api.github.com/repos/hauknaMatata/warstwa-music-deck-releases/releases?per_page=30";
 const SETUP: &str = "Warstwa_Music_Deck_Setup.exe";
+const FW_BIN: &str = "warstwa_deck.bin";
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Release { pub version: String, exe: String, sig: String }
+pub struct Release { pub version: String, file: String, sig: String }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Upd { None, Available(Release), Busy, Failed(Release) }
+
+/// Aktualizacja firmware decka (postep w procentach).
+#[derive(Clone, PartialEq, Debug)]
+pub enum Fw { Idle, Busy(u8), Failed }
 
 fn get(url: &str) -> windows::core::Result<Vec<u8>> {
     let c = HttpClient::new()?;
@@ -34,10 +40,36 @@ pub fn check() -> Option<Release> {
     let json: serde_json::Value = serde_json::from_slice(&get(API).ok()?).ok()?;
     let version = json["tag_name"].as_str()?.trim_start_matches('v').to_string();
     if !newer(&version, env!("CARGO_PKG_VERSION")) { return None; }
-    let url = |name: &str| json["assets"].as_array()?.iter()
+    Some(Release { file: asset(&json, SETUP)?, sig: asset(&json, &format!("{SETUP}.sig"))?, version })
+}
+
+fn asset(release: &serde_json::Value, name: &str) -> Option<String> {
+    release["assets"].as_array()?.iter()
         .find(|a| a["name"] == name)?["browser_download_url"].as_str()
-        .filter(|u| u.starts_with(DL)).map(String::from);   // tylko z naszego repo
-    Some(Release { exe: url(SETUP)?, sig: url(&format!("{SETUP}.sig"))?, version })
+        .filter(|u| u.starts_with(DL)).map(String::from)   // tylko z naszego repo
+}
+
+/// Najnowszy firmware decka: wydania "fw-<wersja>".
+pub fn check_firmware() -> Option<Release> {
+    let list: serde_json::Value = serde_json::from_slice(&get(API_ALL).ok()?).ok()?;
+    newest_firmware(&list)
+}
+
+fn newest_firmware(list: &serde_json::Value) -> Option<Release> {
+    list.as_array()?.iter()
+        .filter_map(|r| Some(Release {
+            version: r["tag_name"].as_str()?.strip_prefix("fw-")?.to_string(),
+            file: asset(r, FW_BIN)?, sig: asset(r, &format!("{FW_BIN}.sig"))?,
+        }))
+        .reduce(|a, b| if newer(&b.version, &a.version) { b } else { a })
+}
+
+/// Pobiera plik wydania i sprawdza podpis sprzedawcy.
+pub fn fetch(r: &Release) -> Result<Vec<u8>, String> {
+    let data = get(&r.file).map_err(|e| e.to_string())?;
+    let sig = get(&r.sig).map_err(|e| e.to_string())?;
+    if !verify(&data, &sig) { return Err("zly podpis".into()); }
+    Ok(data)
 }
 
 pub fn verify(data: &[u8], sig: &[u8]) -> bool {
@@ -55,9 +87,7 @@ pub fn first_try(version: &str) -> bool {
 
 /// Pobiera, sprawdza podpis, uruchamia instalator i zamyka apke (instalator ja potem wlaczy).
 pub fn install(r: &Release) -> Result<(), String> {
-    let exe = get(&r.exe).map_err(|e| e.to_string())?;
-    let sig = get(&r.sig).map_err(|e| e.to_string())?;
-    if !verify(&exe, &sig) { return Err("zly podpis instalatora".into()); }
+    let exe = fetch(r)?;
     let path = std::env::temp_dir().join(format!("Warstwa_Music_Deck_Setup_{}.exe", r.version));
     std::fs::write(&path, &exe).map_err(|e| e.to_string())?;
     let setup = std::process::Command::new(&path).args(["/SILENT", "/SP-", "/NORESTART"]).spawn().map_err(|e| e.to_string())?;
@@ -86,6 +116,19 @@ mod tests {
         assert!(!newer("0.5.1", "0.5.1"));
         assert!(!newer("0.5.0", "0.5.1"));
         assert!(!newer("bzdura", "0.5.1"));
+    }
+
+    #[test]
+    fn picks_newest_firmware() {
+        let a = |tag: &str| serde_json::json!({"tag_name": tag, "assets": [
+            {"name": "warstwa_deck.bin", "browser_download_url": format!("{DL}{tag}/warstwa_deck.bin")},
+            {"name": "warstwa_deck.bin.sig", "browser_download_url": format!("{DL}{tag}/warstwa_deck.bin.sig")}]});
+        let list = serde_json::json!([a("v0.8.0"), a("fw-1.1.0"), a("fw-1.10.0"), a("fw-1.2.0")]);
+        assert_eq!(newest_firmware(&list).unwrap().version, "1.10.0");
+        let evil = serde_json::json!([{"tag_name": "fw-9.0.0", "assets": [
+            {"name": "warstwa_deck.bin", "browser_download_url": "https://evil.example/x.bin"},
+            {"name": "warstwa_deck.bin.sig", "browser_download_url": "https://evil.example/x.sig"}]}]);
+        assert!(newest_firmware(&evil).is_none());
     }
 
     #[test]

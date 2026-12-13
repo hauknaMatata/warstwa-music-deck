@@ -259,25 +259,40 @@ impl eframe::App for App {
         p.circle_filled(pos2(pill.left() + 20.0, pill.center().y), 5.0, dot);
         p.text(pos2(pill.left() + 34.0, pill.center().y), Align2::LEFT_CENTER, st, sf, pal.text);
 
-        // ---- aktualizacja (tylko gdy na GitHubie jest nowsza wersja) ----
-        let upd = self.state.lock().unwrap().update.clone();
-        let label_upd = match &upd {
-            crate::update::Upd::None => None,
-            crate::update::Upd::Available(r) => Some(format!("{} v{}", tr(lang, "Aktualizuj do", "Update to"), r.version)),
-            crate::update::Upd::Busy => Some(tr(lang, "Pobieram aktualizację…", "Downloading update…").to_string()),
-            crate::update::Upd::Failed(_) => Some(tr(lang, "Nie udało się — spróbuj ponownie", "Update failed — try again").to_string()),
+        // ---- aktualizacje: apki i firmware decka (tylko gdy na GitHubie jest nowsza wersja) ----
+        use crate::update::{Fw, Upd, newer};
+        let (upd, fw, fw_latest, deck_fw) = {
+            let s = self.state.lock().unwrap();
+            (s.update.clone(), s.fw.clone(), s.fw_latest.clone(), s.deck_fw.clone())
         };
-        if let Some(text) = label_upd {
+        // (id, tekst, w toku, blad, akcja)
+        let mut buttons: Vec<(&str, String, bool, bool, fn(&crate::State))> = Vec::new();
+        match &upd {
+            Upd::None => {}
+            Upd::Available(r) => buttons.push(("update", format!("{} v{}", tr(lang, "Aktualizuj do", "Update to"), r.version), false, false, crate::start_update)),
+            Upd::Busy => buttons.push(("update", tr(lang, "Pobieram aktualizację…", "Downloading update…").into(), true, false, crate::start_update)),
+            Upd::Failed(_) => buttons.push(("update", tr(lang, "Nie udało się — spróbuj ponownie", "Update failed — try again").into(), false, true, crate::start_update)),
+        }
+        let connected = matches!(status, Status::Connected(_));
+        match (&fw, &fw_latest, &deck_fw) {
+            (Fw::Busy(p), _, _) => buttons.push(("fw", format!("{} {p}%", tr(lang, "Aktualizuję decka…", "Updating deck…")), true, false, crate::start_deck_update)),
+            (Fw::Failed, _, _) if connected => buttons.push(("fw", tr(lang, "Aktualizacja decka nieudana — ponów", "Deck update failed — retry").into(), false, true, crate::start_deck_update)),
+            (_, Some(r), Some(cur)) if connected && newer(&r.version, cur) =>
+                buttons.push(("fw", format!("{} v{}", tr(lang, "Nowy firmware — zaktualizuj decka do", "New firmware — update deck to"), r.version), false, false, crate::start_deck_update)),
+            _ => {}
+        }
+        let mut right = pill.left() - 12.0;
+        for (id, text, busy, failed, action) in buttons {
             let bf = font("bold", 14.0);
             let bw = p.layout_no_wrap(text.clone(), bf.clone(), TEXT).size().x + 32.0;
-            let br = Rect::from_min_size(pos2(pill.left() - 12.0 - bw, pill.top()), vec2(bw, 36.0));
-            let busy = upd == crate::update::Upd::Busy;
-            let resp = ui.interact(br, Id::new("update"), if busy { Sense::hover() } else { Sense::click() });
-            let fill = if matches!(upd, crate::update::Upd::Failed(_)) { RED } else { pal.accent };
-            p.rect_filled(br, 18.0, if resp.hovered() { fill.gamma_multiply(0.85) } else { fill });
+            let br = Rect::from_min_size(pos2(right - bw, pill.top()), vec2(bw, 36.0));
+            right = br.left() - 10.0;
+            let resp = ui.interact(br, Id::new(id), if busy { Sense::hover() } else { Sense::click() });
+            let fill = if failed { RED } else { pal.accent };
+            p.rect_filled(br, 18.0, if resp.hovered() && !busy { fill.gamma_multiply(0.85) } else { fill });
             p.text(br.center(), Align2::CENTER_CENTER, text, bf, Color32::WHITE);
             if resp.on_hover_cursor(if busy { CursorIcon::Progress } else { CursorIcon::PointingHand }).clicked() {
-                crate::start_update(&self.state);
+                action(&self.state);
             }
         }
 

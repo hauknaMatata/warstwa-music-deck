@@ -166,6 +166,46 @@ impl Deck {
         Ok(())
     }
 
+    /// Wersja firmware decka; None = stary firmware bez tej komendy (nie umie sie aktualizowac przez apke).
+    pub fn firmware_version(&mut self, on_event: &mut dyn FnMut(Event)) -> Result<Option<String>, DeckError> {
+        self.port.write_all(b"WV")?;
+        loop {
+            let Ok(b) = self.read_exact(1) else { return Ok(None) };   // brak odpowiedzi w 1 s
+            if b[0] == b'V' { break; }
+            if let Some(e) = event(b[0]) { on_event(e); }
+        }
+        let n = self.read_exact(1)?[0] as usize;
+        Ok(Some(String::from_utf8_lossy(&self.read_exact(n)?).into_owned()))
+    }
+
+    /// Wysyla nowy firmware ("WU"); deck rysuje pasek postepu i sam sie restartuje. Ok(false) = deck odrzucil obraz.
+    pub fn update_firmware(&mut self, img: &[u8], progress: &mut dyn FnMut(u8), on_event: &mut dyn FnMut(Event)) -> Result<bool, DeckError> {
+        let mut head = b"WU".to_vec();
+        head.extend_from_slice(&(img.len() as u32).to_le_bytes());
+        self.port.write_all(&head)?;
+        let mut sent = 0;
+        for chunk in img.chunks(CHUNK * 2) {
+            self.port.write_all(chunk)?;
+            self.wait_for(b"K", on_event)?;
+            sent += chunk.len();
+            progress((sent * 100 / img.len()) as u8);
+        }
+        Ok(self.wait_for(b"DX", on_event)? == b'D')
+    }
+
+    /// Czeka (do 10 s - zapis do pamieci trwa) na jeden z bajtow; klawisze po drodze obsluguje.
+    fn wait_for(&mut self, want: &[u8], on_event: &mut dyn FnMut(Event)) -> Result<u8, DeckError> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match self.read_exact(1) {
+                Ok(b) if want.contains(&b[0]) => return Ok(b[0]),
+                Ok(b) => { if let Some(e) = event(b[0]) { on_event(e); } }
+                Err(e) if Instant::now() > deadline => return Err(e),
+                Err(_) => {}
+            }
+        }
+    }
+
     pub fn poll(&mut self, on_event: &mut dyn FnMut(Event)) -> Result<(), DeckError> {
         let n = self.port.bytes_to_read()? as usize;
         if n > 0 {

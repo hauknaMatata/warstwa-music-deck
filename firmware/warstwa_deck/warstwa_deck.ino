@@ -2,7 +2,8 @@
 // Protokol z apka: patrz app-rs/src/device.rs (2 Mbit/s; "WR"/"WS" = naklejka plyty krecona przez deck).
 // Menu jezyka: przytrzymaj 1 i 3 naraz przez 10 s; srodkowy (2) zmienia wybor; znowu 1+3 przez 10 s = zapisz.
 // Biblioteki: "Adafruit ST7735 and ST7789 Library" + "Adafruit GFX Library". Plytka: "MH ET LIVE ESP32MiniKit".
-// NIE wgrywac recznie: tozsamosc decka (device_identity.h) dodaje vendor_tools/vendor_tool.py provision.
+// Tozsamosc decka (klucz) siedzi w pamieci NVS, nie w programie - wgrywa ja vendor_tools/vendor_tool.py provision.
+// Dzieki temu jeden plik firmware pasuje do kazdego decka i apka moze go aktualizowac.
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
 #include <SPI.h>
@@ -11,7 +12,9 @@
 #include "mbedtls/sha256.h"
 #include "esp_random.h"
 #include "splash.h"            // ekrany startowe PL/EN (vendor_tools/build_splash.py)
-#include "device_identity.h"   // DEV_PRIV, DEV_PUB, DEV_CERT - tylko na czas wgrywania
+#include <Update.h>
+
+#define FW_VERSION "1.1.0"     // podnies przy kazdym wydaniu (vendor_tool.py publish-firmware)
 
 #define TFT_CS   5             // SCL=18, SDA=23 (sprzetowe SPI)
 #define TFT_DC   16
@@ -47,6 +50,8 @@ class TFT : public Adafruit_ST7789 {
 TFT tft(TFT_CS, TFT_DC, TFT_RST);
 Preferences prefs;
 uint16_t buf[CHUNK];
+uint8_t DEV_PRIV[32], DEV_PUB[65], DEV_CERT[80], certLen = 0;   // z NVS ("ident")
+bool haveId = false;
 bool keyDown[3];
 uint32_t keyT[3];
 uint8_t lang = 0, sel = 0;                // 0 = polski, 1 = english
@@ -150,14 +155,77 @@ void authenticate() {
   mbedtls_ecdsa_context ctx;
   mbedtls_ecdsa_init(&ctx);
   size_t slen = 0;
-  bool ok = mbedtls_ecp_read_key(MBEDTLS_ECP_DP_SECP256R1, &ctx, DEV_PRIV, sizeof(DEV_PRIV)) == 0 &&
+  bool ok = haveId && mbedtls_ecp_read_key(MBEDTLS_ECP_DP_SECP256R1, &ctx, DEV_PRIV, sizeof(DEV_PRIV)) == 0 &&
             mbedtls_ecdsa_write_signature(&ctx, MBEDTLS_MD_SHA256, hash, 32, sig, sizeof(sig), &slen, rng, NULL) == 0;
   mbedtls_ecdsa_free(&ctx);
   if (!ok) return;
   Serial.write("WA", 2);
   Serial.write(DEV_PUB, sizeof(DEV_PUB));
-  Serial.write((uint8_t)sizeof(DEV_CERT)); Serial.write(DEV_CERT, sizeof(DEV_CERT));
+  Serial.write(certLen); Serial.write(DEV_CERT, certLen);
   Serial.write((uint8_t)slen); Serial.write(sig, slen);
+}
+
+void loadIdentity() {
+  Preferences id;
+  id.begin("ident", true);
+  certLen = id.getBytes("cert", DEV_CERT, sizeof(DEV_CERT));
+  haveId = id.getBytes("priv", DEV_PRIV, 32) == 32 && id.getBytes("pub", DEV_PUB, 65) == 65 && certLen > 0;
+  id.end();
+}
+
+// "WI" klucz(32) + pub(65) + n + cert(n): tylko raz, na decku bez tozsamosci; 'K' zapisano, 'X' odmowa
+void receiveIdentity() {
+  uint8_t priv[32], pub[65], n, cert[80];
+  if (!readExact(priv, 32) || !readExact(pub, 65) || !readExact(&n, 1) || n == 0 || n > 80 || !readExact(cert, n)) return;
+  if (haveId) { Serial.write('X'); return; }
+  Preferences id;
+  id.begin("ident", false);
+  id.putBytes("priv", priv, 32); id.putBytes("pub", pub, 65); id.putBytes("cert", cert, n);
+  id.end();
+  loadIdentity();
+  Serial.write(haveId ? 'K' : 'X');
+}
+
+void drawUpdate(int pct) {                  // pct < 0: ekran startowy aktualizacji
+  if (pct < 0) {
+    tft.fillScreen(BG);
+    centerText(lang ? "UPDATING DECK" : "AKTUALIZACJA DECKA", 64, 2, WHITE);
+    tft.drawRoundRect(38, 104, 220, 26, 8, PURPLE);
+    centerText(lang ? "do not unplug the deck" : "nie odlaczaj decka", 186, 1, PURPLE);
+    return;
+  }
+  tft.fillRoundRect(42, 108, max(8, 212 * pct / 100), 18, 6, PINK);
+  char t[8]; snprintf(t, sizeof(t), "%d%%", pct);
+  tft.fillRect(100, 142, 96, 20, BG);
+  centerText(t, 144, 2, WHITE);
+}
+
+// "WU" + rozmiar (uint32) + obraz w kawalkach po CHUNK*2 bajtow, kazdy potwierdzany 'K'; na koncu 'D' (ok) albo 'X'
+void receiveUpdate() {
+  uint32_t size;
+  if (!readExact((uint8_t *)&size, 4)) return;
+  spinD = 0; spinSpeed = 0; armW = 0;       // animacje nie rysuja po pasku
+  bool ok = size > 0 && Update.begin(size);
+  drawUpdate(-1);
+  drawUpdate(0);
+  uint32_t done = 0;
+  int shown = 0;
+  while (done < size) {
+    size_t n = min((uint32_t)sizeof(buf), size - done);
+    if (!readExact((uint8_t *)buf, n)) { Update.abort(); drawSplash(); return; }
+    if (ok && Update.write((uint8_t *)buf, n) != n) ok = false;
+    done += n;
+    int pct = (uint64_t)done * 100 / size;
+    if (pct != shown) { shown = pct; drawUpdate(pct); }
+    Serial.write('K');
+  }
+  ok = ok && Update.end(true);              // sprawdza sume obrazu; zly obraz = zostaje stary firmware
+  Serial.write(ok ? 'D' : 'X');
+  Serial.flush();
+  if (!ok) { Update.abort(); drawSplash(); return; }
+  centerText(lang ? "DONE - RESTARTING" : "GOTOWE - RESTART", 214, 1, WHITE);
+  delay(500);
+  ESP.restart();
 }
 
 void receiveFrame() {
@@ -301,6 +369,7 @@ void setup() {
   tft.invertDisplay(INVERT);
   prefs.begin("warstwa", false);
   lang = prefs.getUChar("lang", 0) & 1;
+  loadIdentity();
   drawSplash();
 }
 
@@ -337,6 +406,9 @@ void loop() {
     else if (c == 'M') receiveArm();
     else if (c == 'S') { int16_t v; if (readExact((uint8_t *)&v, 2)) spinSpeed = v; }
     else if (c == 'A') authenticate();
+    else if (c == 'V') { Serial.write('V'); Serial.write((uint8_t)strlen(FW_VERSION)); Serial.write(FW_VERSION); }
+    else if (c == 'U') receiveUpdate();
+    else if (c == 'I') receiveIdentity();
     else if (c == 'L' && readExact(&c, 1) && (c == 'P' || c == 'E')) {
       uint8_t l = c == 'E';
       if (l != lang) { setLang(l); if (menuOpen) { menuOpen = false; drawSplash(); } }

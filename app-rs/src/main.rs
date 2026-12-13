@@ -40,6 +40,10 @@ pub struct Shared {
     track: Option<Track>,         // co teraz gra (watek media)
     track_ver: u64,               // rosnie przy kazdej zmianie utworu/pozycji
     pub update: update::Upd,      // nowa wersja na GitHubie
+    pub fw_latest: Option<update::Release>,   // najnowszy firmware na GitHubie
+    pub deck_fw: Option<String>,  // firmware podlaczonego decka (None = stary, bez aktualizacji z apki)
+    pub fw: update::Fw,
+    pub fw_go: bool,              // klik "zaktualizuj decka"
 }
 
 pub type State = Arc<Mutex<Shared>>;
@@ -162,6 +166,9 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
     log(&format!("polaczono {}", deck.device_id));
     let en = state.lock().unwrap().settings.lang == Lang::En;
     deck.set_language(en)?;
+    let fw = deck.firmware_version(on_event)?;
+    log(&format!("firmware decka: {}", fw.as_deref().unwrap_or("stary")));
+    state.lock().unwrap().deck_fw = fw;
     let mut last: Option<Vec<u16>> = None;
     let mut arm_bg: Option<Vec<u16>> = None;     // tlo ramienia, ktore ma deck
     let mut spin_src: Option<Vec<u16>> = None;   // naklejka, ktora deck teraz kreci
@@ -174,6 +181,8 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
             (s.settings.theme.clone(), s.settings.lang, s.lang_to_deck.take(), s.track.clone(), s.track_ver)
         };
         if let Some(l) = to_deck { deck.set_language(l == Lang::En)?; }
+        let fw_go = std::mem::take(&mut state.lock().unwrap().fw_go);
+        if fw_go { update_deck(state, deck, on_event)?; }
         let playing = track.as_ref().map(|t| t.playing).unwrap_or(false);
         let vinyl = themes::animated(&theme);
         // Winyl: bez ramienia i z naklejka pod katem 0 - jedno i drugie animuje sam deck
@@ -212,6 +221,32 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
             if s.track_ver != ver || s.redraw || s.lang_to_deck.is_some() || s.stop { break; }
         }
     }
+}
+
+/// Pobiera podpisany firmware i wysyla go na deck. Ok = nie udalo sie pobrac (sesja trwa dalej);
+/// po wyslaniu zawsze Err: deck sie restartuje albo pokazal ekran startowy, worker laczy od nowa i rysuje wszystko.
+fn update_deck(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> Result<(), DeckError> {
+    let Some(rel) = state.lock().unwrap().fw_latest.clone() else { return Ok(()) };
+    let set = |f: update::Fw| state.lock().unwrap().fw = f;
+    set(update::Fw::Busy(0));
+    let img = match update::fetch(&rel) {
+        Ok(img) => img,
+        Err(e) => { log(&format!("firmware: {e}")); set(update::Fw::Failed); return Ok(()); }
+    };
+    log(&format!("wysylam firmware {} ({} B)", rel.version, img.len()));
+    let res = deck.update_firmware(&img, &mut |p| set(update::Fw::Busy(p)), on_event);
+    match res {
+        Ok(true) => { log("firmware wgrany, deck sie restartuje"); set(update::Fw::Idle); }
+        Ok(false) => { log("deck odrzucil firmware"); set(update::Fw::Failed); }
+        Err(e) => { set(update::Fw::Failed); return Err(e); }
+    }
+    Err(DeckError::Io("ponowne laczenie po aktualizacji decka".into()))
+}
+
+/// Przycisk "Zaktualizuj decka".
+pub fn start_deck_update(state: &State) {
+    let mut s = state.lock().unwrap();
+    if !matches!(s.fw, update::Fw::Busy(_)) { s.fw = update::Fw::Busy(0); s.fw_go = true; }
 }
 
 // ---------------- autostart ----------------
@@ -430,12 +465,14 @@ fn main() {
     let state: State = Arc::new(Mutex::new(Shared {
         settings: Settings::load(), status: Status::Searching, redraw: true, lang_to_deck: None, stop: false,
         track: None, track_ver: 0, update: update::Upd::None,
+        fw_latest: None, deck_fw: None, fw: update::Fw::Idle, fw_go: false,
     }));
     let (m, w) = (state.clone(), state.clone());
     std::thread::spawn(move || media_worker(m));
     std::thread::spawn(move || worker(w));
     let u = state.clone();
     std::thread::spawn(move || loop {
+        if let Some(f) = update::check_firmware() { u.lock().unwrap().fw_latest = Some(f); }
         if let Some(r) = update::check() {
             let fresh = {
                 let mut s = u.lock().unwrap();
