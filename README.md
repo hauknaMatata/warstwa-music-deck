@@ -55,3 +55,6 @@ Budowanie `.exe` po zmianach w apce: polecenie PyInstaller jest w `build_exe.ps1
    osobno, najpierw na jednej płytce testowej. Opis: `BLOKADA_FIRMWARE.md`.
 3. Nazwy, grafiki i motywy są oryginalne. Nie dodawaj nazw artystów, okładek albumów ani
    cudzych logo.
+
+## Licencja
+Kod jest open source na licencji MIT (plik `LICENSE`). Klucze sprzedawcy i decków (`vendor_secret/`) nie są częścią repo.
