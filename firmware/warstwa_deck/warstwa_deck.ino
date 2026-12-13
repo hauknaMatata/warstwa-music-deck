@@ -18,7 +18,7 @@
 #define TFT_RST  17
 #define TFT_BLK  4
 
-const int KEY[3] = {25, 33, 2};           // poprzedni (25), play/pauza (33), nastepny (2) - tak jak przylutowane; GPIO 2 ma diode na plytce, moze byc niestabilny
+const int KEY[3] = {25, 33, 21};          // poprzedni (25), play/pauza (33), nastepny (21) - tak jak przylutowane
 const char KEYCODE[3] = {'A', 'B', 'C'};  // poprzedni, play/pauza, nastepny
 const uint32_t BAUD = 2000000;          // to samo w app-rs/src/device.rs
 const int CHUNK = 1024;                   // pikseli na kawalek, tak samo jak CHUNK w device.py
