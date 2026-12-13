@@ -60,7 +60,17 @@ pub fn install(r: &Release) -> Result<(), String> {
     if !verify(&exe, &sig) { return Err("zly podpis instalatora".into()); }
     let path = std::env::temp_dir().join(format!("Warstwa_Music_Deck_Setup_{}.exe", r.version));
     std::fs::write(&path, &exe).map_err(|e| e.to_string())?;
-    std::process::Command::new(&path).args(["/SILENT", "/SP-", "/NORESTART"]).spawn().map_err(|e| e.to_string())?;
+    let setup = std::process::Command::new(&path).args(["/SILENT", "/SP-", "/NORESTART"]).spawn().map_err(|e| e.to_string())?;
+    // Smart App Control nie pozwala instalatorowi wlaczyc apki - wlacza ja PowerShell (podpisany przez Microsoft) po instalacji
+    if let Ok(exe) = std::env::current_exe() {
+        use std::os::windows::process::CommandExt;
+        let exe = exe.to_string_lossy().replace('\'', "''");
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                   &format!("Wait-Process -Id {}; Start-Process -FilePath '{exe}'", setup.id())])
+            .creation_flags(0x0800_0000)   // CREATE_NO_WINDOW
+            .spawn();
+    }
     std::process::exit(0);
 }
 
