@@ -27,9 +27,10 @@ pub fn texts(l: Lang) -> Texts {
 }
 
 /// (klucz w ustawieniach, nazwa PL, nazwa EN)
-pub const THEMES: [(&str, &str, &str); 6] = [
+pub const THEMES: [(&str, &str, &str); 7] = [
     ("skull", "Czaszka", "Skull"), ("neon", "Neon", "Neon"), ("retro", "Retro", "Retro"),
     ("vinyl", "Winyl", "Vinyl"), ("minimal", "Minimal biały", "Minimal white"), ("minimal_dark", "Minimal czarny", "Minimal black"),
+    ("blue", "Niebieski", "Blue"),
 ];
 pub const DEFAULT: &str = "skull";
 
@@ -64,6 +65,7 @@ pub fn render(theme: &str, st: Option<&Track>, lang: Lang, anim: &Anim) -> Canva
         "neon" => neon(st, lang),
         "minimal" => minimal(st, lang, false),
         "minimal_dark" => minimal(st, lang, true),
+        "blue" => blue(st, lang),
         "retro" => retro(st, lang),
         "vinyl" => vinyl(st, lang, anim),
         _ => skull(st, lang),
@@ -234,6 +236,61 @@ fn minimal(st: Option<&Track>, lang: Lang, dark: bool) -> Canvas {
     if st.end > 0.0 {
         c.rect(16.0, 224.0, WF - 16.0, 226.0, line);
         c.rect(16.0, 224.0, 16.0 + (WF - 32.0) * progress(st), 226.0, ink);
+    }
+    c
+}
+
+// ---------------- NIEBIESKI ----------------
+fn blue(st: Option<&Track>, lang: Lang) -> Canvas {
+    let (top, bottom, accent, light, track, white): (Rgb, Rgb, Rgb, Rgb, Rgb, Rgb) =
+        ((5, 10, 32), (12, 34, 96), (74, 102, 240), (150, 182, 255), (30, 46, 112), (245, 248, 255));
+    let mut c = Canvas::new(top);
+    for y in 0..H {                                       // gradient z gory na dol
+        c.rect(0.0, y as f32, WF, y as f32 + 1.0, mix(top, bottom, y as f32 / H as f32));
+    }
+    for (r, a) in [(70.0, 0.10), (50.0, 0.16), (32.0, 0.24)] {   // poswiata w rogu
+        c.circle(WF - 10.0, 10.0, r, mix(bottom, accent, a));
+    }
+    let tx = texts(lang);
+    let (b, r) = ("segoeuib.ttf", "segoeui.ttf");
+    let Some(st) = st else {
+        c.text(WF / 2.0, 100.0, "warstwa", t(b, 42.0), white, "mm");
+        c.rrect(WF / 2.0 - 24.0, 128.0, WF / 2.0 + 24.0, 132.0, 2.0, accent);
+        c.text(WF / 2.0, 156.0, &tx.idle.to_lowercase(), t(r, 17.0), light, "mm");
+        return c;
+    };
+    c.rrect(10.0, 10.0, 150.0, 150.0, 12.0, accent);       // niebieska ramka okladki
+    match &st.cover {
+        Some(img) => c.cover(img, 14, 14, 132),
+        None => {
+            c.rrect(14.0, 14.0, 146.0, 146.0, 10.0, track);
+            c.text(80.0, 80.0, "\u{266A}", t("seguisym.ttf", 64.0), light, "mm");
+        }
+    }
+    let (cx, cy) = (222.0, 58.0);
+    c.circle(cx, cy, 32.0, accent);
+    if st.playing {
+        c.polygon(&[(cx - 9.0, cy - 14.0), (cx - 9.0, cy + 14.0), (cx + 15.0, cy)], white);
+    } else {
+        c.rrect(cx - 12.0, cy - 14.0, cx - 3.0, cy + 14.0, 2.0, white);
+        c.rrect(cx + 3.0, cy - 14.0, cx + 12.0, cy + 14.0, 2.0, white);
+    }
+    let state = if st.playing { tx.play } else { tx.pause };
+    c.text(cx, 106.0, state, t(b, 14.0), light, "mm");
+    if st.end > 0.0 {
+        c.text(cx, 134.0, &format!("-{}", mmss(st.end - st.pos)), t(b, 24.0), white, "mm");
+    }
+    let title = title_of(st);
+    let ft = c.shrink(title, b, &[24.0, 20.0, 17.0], WF - 28.0);
+    let s = c.fit(title, ft, WF - 28.0);
+    c.text(14.0, 178.0, &s, ft, white, "lm");
+    let s = c.fit(&st.artist, t(r, 16.0), WF - 28.0);
+    c.text(14.0, 201.0, &s, t(r, 16.0), light, "lm");
+    if st.end > 0.0 {
+        let x1 = 14.0 + (WF - 28.0) * progress(st);
+        c.rrect(14.0, 220.0, WF - 14.0, 226.0, 3.0, track);
+        c.rrect(14.0, 220.0, x1.max(20.0), 226.0, 3.0, light);
+        c.circle(x1, 223.0, 6.0, white);
     }
     c
 }

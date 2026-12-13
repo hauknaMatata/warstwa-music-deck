@@ -320,9 +320,10 @@ impl eframe::App for App {
         // ---- motywy ----
         let x0 = 508.0;
         label(&p, o.x + x0, o.y + 80.0, tr(lang, "MOTYW EKRANU", "SCREEN THEME"), pal.muted);
-        let (cw, th) = (120.0, 97.0);
+        let (cw, gap) = (89.5, 10.0);              // 4 kolumny na szerokosci 388 px
+        let th = cw * 240.0 / 296.0;               // proporcje ekranu decka
         for (i, (k, pl, en)) in THEMES.iter().enumerate() {
-            let r = Rect::from_min_size(at(x0 + (i % 3) as f32 * (cw + 14.0), 104.0 + (i / 3) as f32 * 142.0), vec2(cw, th + 32.0));
+            let r = Rect::from_min_size(at(x0 + (i % 4) as f32 * (cw + gap), 104.0 + (i / 4) as f32 * (th + 28.0 + 14.0)), vec2(cw, th + 28.0));
             let resp = ui.interact(r, Id::new(("theme", *k)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             let sel = theme == *k;
             p.rect_filled(r, 12.0, if resp.hovered() && !sel { pal.hover } else { pal.panel });
@@ -332,8 +333,8 @@ impl eframe::App for App {
             let border = if sel { Stroke::new(2.0, pal.accent) } else if resp.hovered() { Stroke::new(1.5, pal.muted) } else { card_stroke };
             p.rect_stroke(r, 12.0, border, StrokeKind::Inside);
             let name = if lang == Lang::Pl { *pl } else { *en };
-            p.text(pos2(r.center().x, r.bottom() - 16.0), Align2::CENTER_CENTER, name,
-                   if sel { font("bold", 14.0) } else { FontId::proportional(14.0) }, if sel { pal.accent } else { pal.text });
+            p.text(pos2(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, name,
+                   if sel { font("bold", 12.0) } else { FontId::proportional(12.0) }, if sel { pal.accent } else { pal.text });
             if resp.clicked() { crate::set_theme(&self.state, k); }
         }
 
