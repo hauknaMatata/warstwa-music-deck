@@ -1,4 +1,4 @@
-name: build-windows
+name: build
 on:
   push:
   workflow_dispatch:
@@ -117,3 +117,57 @@ jobs:
             dist-ci/*.png
             dist-ci/*.msix
             installer/art/*
+
+  linux:
+    runs-on: ubuntu-22.04          # starsze glibc = AppImage dziala tez na starszych dystrybucjach
+    steps:
+      - uses: actions/checkout@v4
+      - name: Biblioteki systemowe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev libudev-dev \
+            xvfb mesa-vulkan-drivers libgl1-mesa-dri libegl1 libxkbcommon-x11-0 imagemagick file
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app-rs
+      - name: Testy
+        working-directory: app-rs
+        run: cargo test --release
+      - name: Kompilacja
+        working-directory: app-rs
+        run: cargo build --release
+      - name: Podglad motywow i ikona
+        run: |
+          mkdir -p dist-linux art
+          app-rs/target/release/warstwa_music_deck --preview "$PWD/dist-linux/podglad_motywow_linux.png"
+          app-rs/target/release/warstwa_music_deck --installer-art "$PWD/art"
+      - name: Zrzut okna apki
+        run: |
+          mkdir -p ~/.config/WarstwaDeck
+          echo '{"theme":"blue","lang":"pl","ui":"dark"}' > ~/.config/WarstwaDeck/settings.json
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
+            app-rs/target/release/warstwa_music_deck & P=$!
+            sleep 15
+            import -window root dist-linux/zrzut_linux.png
+            kill $P || echo "apka sie zakonczyla"'
+          cat ~/.config/WarstwaDeck/warstwa.log || true
+      - name: AppImage
+        run: |
+          D=AppDir
+          mkdir -p $D/usr/bin
+          cp app-rs/target/release/warstwa_music_deck $D/usr/bin/
+          cp art/store/Square44x44Logo.targetsize-256_altform-unplated.png $D/warstwa-music-deck.png
+          printf '[Desktop Entry]\nType=Application\nName=Warstwa Music Deck\nExec=warstwa_music_deck\nIcon=warstwa-music-deck\nCategories=AudioVideo;Audio;\n' > $D/warstwa-music-deck.desktop
+          printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/warstwa_music_deck" "$@"\n' > $D/AppRun
+          chmod +x $D/AppRun
+          curl -sSfL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool $D dist-linux/Warstwa_Music_Deck-x86_64.AppImage
+          file dist-linux/Warstwa_Music_Deck-x86_64.AppImage
+          ldd app-rs/target/release/warstwa_music_deck
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: warstwa-music-deck-linux
+          path: dist-linux/*

@@ -15,15 +15,35 @@ pub type Rgb = (u8, u8, u8);
 // ---------------- czcionki ----------------
 static FONTS: OnceLock<Mutex<HashMap<&'static str, Option<&'static FontVec>>>> = OnceLock::new();
 
-/// Czcionka z %WINDIR%\Fonts (nie dolaczamy cudzych czcionek do apki). Brak -> Arial -> None.
+/// Czcionka z %WINDIR%\Fonts (nie dolaczamy cudzych czcionek do apki).
+#[cfg(windows)]
+pub fn font_data(name: &str) -> Option<Vec<u8>> {
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    std::fs::read(format!(r"{dir}\Fonts\{name}")).ok()
+}
+
+/// Linux nie ma czcionek Windows - otwarte zamienniki (licencja OFL, fonts/) wbudowane w apke.
+#[cfg(not(windows))]
+pub fn font_data(name: &str) -> Option<Vec<u8>> {
+    let b: &[u8] = match name {
+        "segoeuisl.ttf" => include_bytes!("../fonts/NotoSans-Light.ttf"),
+        "segoeuib.ttf" => include_bytes!("../fonts/NotoSans-Bold.ttf"),
+        "seguibl.ttf" => include_bytes!("../fonts/NotoSans-Black.ttf"),
+        "impact.ttf" => include_bytes!("../fonts/Anton-Regular.ttf"),
+        "consolab.ttf" => include_bytes!("../fonts/NotoSansMono-Bold.ttf"),
+        "seguisym.ttf" => include_bytes!("../fonts/NotoSansSymbols-Regular.ttf"),
+        _ => include_bytes!("../fonts/NotoSans-Regular.ttf"),
+    };
+    Some(b.to_vec())
+}
+
+/// Czcionka po nazwie pliku z Windows. Brak -> Arial -> None.
 pub fn font(name: &'static str) -> Option<&'static FontVec> {
     let map = FONTS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut m = map.lock().unwrap();
     *m.entry(name).or_insert_with(|| {
-        let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
         [name, "arial.ttf"].iter().find_map(|n| {
-            let data = std::fs::read(format!(r"{dir}\Fonts\{n}")).ok()?;
-            FontVec::try_from_vec(data).ok().map(|f| &*Box::leak(Box::new(f)))
+            FontVec::try_from_vec(font_data(n)?).ok().map(|f| &*Box::leak(Box::new(f)))
         })
     })
 }

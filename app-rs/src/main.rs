@@ -1,4 +1,4 @@
-//! Warstwa Music Deck - apka na Windows. Czyta, co teraz gra, rysuje ekran w wybranym motywie
+//! Warstwa Music Deck - apka na Windows i Linuksa. Czyta, co teraz gra, rysuje ekran w wybranym motywie
 //! i wysyla go do decka po USB; klawisze decka = poprzedni / play-pauza / nastepny.
 //! Bezpieczenstwo: bez praw administratora, bez internetu, bez zbierania danych; laczy sie tylko
 //! z deckiem, ktory przejdzie sprawdzenie podpisu (device.rs).
@@ -7,6 +7,8 @@
 mod device;
 mod gui;
 mod graphics;
+#[cfg_attr(windows, path = "media.rs")]
+#[cfg_attr(not(windows), path = "media_linux.rs")]
 mod media;
 mod render;
 mod settings;
@@ -25,7 +27,9 @@ use device::{Deck, DeckError, Event};
 use settings::Settings;
 use themes::{Lang, THEMES, Track};
 
+#[cfg(windows)]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
 const RUN_NAME: &str = "WarstwaMusicDeck";
 
 #[derive(Clone, PartialEq)]
@@ -61,14 +65,6 @@ pub fn log(msg: &str) {
     }
 }
 
-fn press(vk: u16) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, keybd_event};
-    unsafe {
-        keybd_event(vk as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
-        keybd_event(vk as u8, 0, KEYEVENTF_KEYUP, 0);
-    }
-}
-
 pub fn set_lang(state: &State, lang: Lang, from_deck: bool) {
     let mut s = state.lock().unwrap();
     if s.settings.lang != lang {
@@ -92,6 +88,7 @@ fn set_status(state: &State, st: Status) {
 
 // ---------------- watek "co teraz gra" ----------------
 fn media_worker(state: State) {
+    #[cfg(windows)]
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
@@ -128,9 +125,7 @@ fn worker(state: State) {
     let mut rejected: HashMap<String, Instant> = HashMap::new();
     let st2 = state.clone();
     let mut on_event = move |e: Event| match e {
-        Event::Prev => press(0xB1),
-        Event::Play => press(0xB3),
-        Event::Next => press(0xB0),
+        Event::Prev | Event::Play | Event::Next => media::control(e),
         Event::LangPl => set_lang(&st2, Lang::Pl, true),
         Event::LangEn => set_lang(&st2, Lang::En, true),
     };
@@ -250,14 +245,17 @@ pub fn start_deck_update(state: &State) {
 }
 
 // ---------------- autostart ----------------
+#[cfg(windows)]
 fn exe() -> String {
     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
 }
 
+#[cfg(windows)]
 fn autostart_cmd() -> String {
     format!("\"{}\" --tray", exe())
 }
 
+#[cfg(windows)]
 /// Czy apka dziala jako paczka MSIX (wersja ze Sklepu Microsoft).
 fn packaged() -> bool {
     use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
@@ -267,12 +265,15 @@ fn packaged() -> bool {
 }
 
 /// W paczce MSIX autostart idzie przez "zadanie startowe" z manifestu (wpis w Run nie dziala).
+#[cfg(windows)]
 const STARTUP_TASK: &str = "WarstwaStartup";
 
+#[cfg(windows)]
 fn startup_task() -> Option<windows::ApplicationModel::StartupTask> {
     windows::ApplicationModel::StartupTask::GetAsync(&windows::core::HSTRING::from(STARTUP_TASK)).ok()?.join().ok()
 }
 
+#[cfg(windows)]
 /// Uruchomiona przez Windows przy starcie (MSIX) - wtedy startujemy schowani.
 fn launched_at_startup() -> bool {
     use windows::ApplicationModel::Activation::ActivationKind;
@@ -280,6 +281,7 @@ fn launched_at_startup() -> bool {
         .and_then(|a| a.Kind()).map(|k| k == ActivationKind::StartupTask).unwrap_or(false)
 }
 
+#[cfg(windows)]
 pub fn autostart_enabled() -> bool {
     if packaged() {
         use windows::ApplicationModel::StartupTaskState as S;
@@ -291,6 +293,7 @@ pub fn autostart_enabled() -> bool {
         .map(|v| v == autostart_cmd()).unwrap_or(false)
 }
 
+#[cfg(windows)]
 pub fn set_autostart(on: bool) {
     if packaged() {
         if let Some(t) = startup_task() {
@@ -301,6 +304,44 @@ pub fn set_autostart(on: bool) {
     let hk = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     if let Ok(k) = hk.open_subkey_with_flags(RUN_KEY, winreg::enums::KEY_SET_VALUE) {
         let _ = if on { k.set_value(RUN_NAME, &autostart_cmd()) } else { k.delete_value(RUN_NAME) };
+    }
+}
+
+// Linux: autostart = plik .desktop w ~/.config/autostart (standard XDG, dziala w GNOME/KDE/XFCE)
+#[cfg(not(windows))]
+fn autostart_file() -> std::path::PathBuf {
+    settings::config_home().join("autostart").join("warstwa-music-deck.desktop")
+}
+
+/// AppImage podaje swoja sciezke w $APPIMAGE (current_exe wskazuje do tymczasowego montowania).
+#[cfg(not(windows))]
+pub fn exe_path() -> String {
+    std::env::var("APPIMAGE").ok().filter(|p| !p.is_empty())
+        .or_else(|| std::env::current_exe().ok().map(|p| p.display().to_string())).unwrap_or_default()
+}
+
+#[cfg(not(windows))]
+fn autostart_entry() -> String {
+    format!("[Desktop Entry]\nType=Application\nName=Warstwa Music Deck\nExec=\"{}\" --tray\nIcon=warstwa-music-deck\nX-GNOME-Autostart-enabled=true\n",
+            exe_path().replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+#[cfg(not(windows))]
+fn launched_at_startup() -> bool { false }
+
+#[cfg(not(windows))]
+pub fn autostart_enabled() -> bool {
+    std::fs::read_to_string(autostart_file()).is_ok_and(|s| s == autostart_entry())
+}
+
+#[cfg(not(windows))]
+pub fn set_autostart(on: bool) {
+    let f = autostart_file();
+    if on {
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(&f, autostart_entry());
+    } else {
+        let _ = std::fs::remove_file(&f);
     }
 }
 
@@ -315,6 +356,7 @@ pub fn tray_icon() -> Icon {
 }
 
 /// Druga kopia apki nie startuje - zamiast tego pokazuje okno pierwszej.
+#[cfg(windows)]
 fn single_instance() -> bool {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
@@ -329,6 +371,17 @@ fn single_instance() -> bool {
         }
         false
     }
+}
+
+/// Linux: blokada pliku; druga kopia po prostu sie nie uruchamia.
+#[cfg(not(windows))]
+fn single_instance() -> bool {
+    let dir = settings::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(f) = std::fs::File::create(dir.join("instance.lock")) else { return true };
+    if f.try_lock().is_err() { return false; }
+    std::mem::forget(f);              // blokada trzyma sie do konca procesu
+    true
 }
 
 // ---- logo Warstwa (jak na warstwa.online): trzy paski, dolny kobaltowy ----

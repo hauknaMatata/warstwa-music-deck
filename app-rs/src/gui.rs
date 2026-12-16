@@ -1,5 +1,5 @@
 //! Okno aplikacji (egui): podglad ekranu decka na zywo, wybor motywu, jezyk, autostart.
-//! Zamkniecie okna chowa apke do zasobnika; "Zamknij" w menu ikonki konczy program.
+//! Zamkniecie okna chowa apke do zasobnika (Windows); "Zamknij" w menu ikonki konczy program.
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -51,8 +51,7 @@ fn texture(ctx: &egui::Context, name: &str, img: &image::RgbImage) -> TextureHan
 /// Segoe UI z Windows (nie dolaczamy cudzych czcionek); brak -> domyslna czcionka egui.
 fn setup_fonts(ctx: &egui::Context) {
     let mut defs = egui::FontDefinitions::default();
-    let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
-    let load = |f: &str| std::fs::read(format!(r"{dir}\Fonts\{f}")).ok();
+    let load = crate::render::font_data;
     if let Some(d) = load("segoeui.ttf") {
         defs.font_data.insert("segoe".into(), Arc::new(egui::FontData::from_owned(d)));
         defs.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
@@ -84,9 +83,7 @@ fn fit(p: &egui::Painter, s: &str, f: &FontId, max_w: f32) -> String {
 
 pub struct App {
     state: State,
-    _tray: Option<TrayIcon>,
-    open_item: MenuItem,
-    quit_item: MenuItem,
+    tray: Option<(TrayIcon, MenuItem, MenuItem)>,
     menu_lang: Option<Lang>,
     logo: TextureHandle,
     preview: TextureHandle,
@@ -107,28 +104,9 @@ impl App {
         ctx.set_visuals(egui::Visuals::dark());
         // apka ma dzialac tez schowana (przyciski z ikonki, wyjscie)
         ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
-        if start_hidden { ctx.send_viewport_cmd(ViewportCommand::Visible(false)); }
-
-        let open_item = MenuItem::new("", true, None);
-        let quit_item = MenuItem::new("", true, None);
-        let menu = Menu::new();
-        let _ = menu.append(&open_item);
-        let _ = menu.append(&PredefinedMenuItem::separator());
-        let _ = menu.append(&quit_item);
-        let tray = TrayIconBuilder::new().with_menu(Box::new(menu)).with_icon(crate::tray_icon())
-            .with_tooltip(TITLE).build().map_err(|e| crate::log(&format!("tray: {e}"))).ok();
-
-        let (c1, open_id, quit_id, st) = (ctx.clone(), open_item.id().clone(), quit_item.id().clone(), state.clone());
-        MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
-            if ev.id == open_id { show(&c1); }
-            if ev.id == quit_id { st.lock().unwrap().stop = true; c1.request_repaint(); }
-        })));
-        let c2 = ctx.clone();
-        TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-                show(&c2);
-            }
-        }));
+        let tray = build_tray(&ctx, &state);
+        // Linux: nie kazdy pulpit pokazuje ikonki (GNOME bez rozszerzenia), wiec start z --tray tylko minimalizuje
+        if start_hidden { ctx.send_viewport_cmd(if cfg!(windows) { ViewportCommand::Visible(false) } else { ViewportCommand::Minimized(true) }); }
 
         let black = image::RgbImage::new(themes_w(), themes_h());
         App {
@@ -145,7 +123,7 @@ impl App {
             cards_key: (u64::MAX, Lang::Pl),
             cards_at: Instant::now() - Duration::from_secs(10),
             autostart: crate::autostart_enabled(),
-            state, _tray: tray, open_item, quit_item, menu_lang: None,
+            tray, menu_lang: None, state,
         }
     }
 
@@ -174,11 +152,41 @@ impl App {
             self.cards_at = Instant::now();
         }
         if self.menu_lang != Some(lang) {
-            self.open_item.set_text(tr(lang, "Otwórz", "Open"));
-            self.quit_item.set_text(tr(lang, "Zamknij", "Quit"));
+            if let Some((_, open, quit)) = &self.tray {
+                open.set_text(tr(lang, "Otwórz", "Open"));
+                quit.set_text(tr(lang, "Zamknij", "Quit"));
+            }
             self.menu_lang = Some(lang);
         }
     }
+
+    /// Zamkniecie okna chowa apke do zasobnika tylko na Windows. Na Linuksie konczy apke, bo nie kazdy
+    /// pulpit pokazuje ikonki i schowanej apki nie daloby sie otworzyc.
+    fn hide_on_close(&self) -> bool { cfg!(windows) && self.tray.is_some() }
+}
+
+/// Ikonka w zasobniku z menu Otworz / Zamknij (napisy ustawia refresh wg jezyka).
+fn build_tray(ctx: &egui::Context, state: &State) -> Option<(TrayIcon, MenuItem, MenuItem)> {
+    let open_item = MenuItem::new("", true, None);
+    let quit_item = MenuItem::new("", true, None);
+    let menu = Menu::new();
+    let _ = menu.append(&open_item);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&quit_item);
+    let tray = TrayIconBuilder::new().with_menu(Box::new(menu)).with_icon(crate::tray_icon())
+        .with_tooltip(TITLE).build().map_err(|e| crate::log(&format!("tray: {e}"))).ok()?;
+    let (c1, open_id, quit_id, st) = (ctx.clone(), open_item.id().clone(), quit_item.id().clone(), state.clone());
+    MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
+        if ev.id == open_id { show(&c1); }
+        if ev.id == quit_id { st.lock().unwrap().stop = true; c1.request_repaint(); }
+    })));
+    let c2 = ctx.clone();
+    TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+            show(&c2);
+        }
+    }));
+    Some((tray, open_item, quit_item))
 }
 
 fn themes_w() -> u32 { crate::render::W as u32 }
@@ -222,7 +230,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
-        if ctx.input(|i| i.viewport().close_requested()) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.hide_on_close() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }

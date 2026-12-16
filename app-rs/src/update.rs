@@ -1,5 +1,6 @@
 // Aktualizacje: najnowsze wydanie z publicznego repo, instalator podpisany kluczem sprzedawcy.
 use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
+#[cfg(windows)]
 use windows::{core::HSTRING, Foundation::Uri, Storage::Streams::DataReader, Web::Http::HttpClient};
 
 use crate::vendor_public::VENDOR_PUBLIC_KEY;
@@ -7,7 +8,10 @@ use crate::vendor_public::VENDOR_PUBLIC_KEY;
 const API: &str = "https://api.github.com/repos/hauknaMatata/warstwa-music-deck-releases/releases/latest";
 const DL: &str = "https://github.com/hauknaMatata/warstwa-music-deck-releases/releases/download/";
 const API_ALL: &str = "https://api.github.com/repos/hauknaMatata/warstwa-music-deck-releases/releases?per_page=30";
+#[cfg(windows)]
 const SETUP: &str = "Warstwa_Music_Deck_Setup.exe";
+#[cfg(not(windows))]
+const SETUP: &str = "Warstwa_Music_Deck-x86_64.AppImage";
 const FW_BIN: &str = "warstwa_deck.bin";
 
 #[derive(Clone, PartialEq, Debug)]
@@ -20,6 +24,7 @@ pub enum Upd { None, Available(Release), Busy, Failed(Release) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Fw { Idle, Busy(u8), Failed }
 
+#[cfg(windows)]
 fn get(url: &str) -> windows::core::Result<Vec<u8>> {
     let c = HttpClient::new()?;
     c.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(&HSTRING::from("WarstwaMusicDeck"))?;
@@ -27,6 +32,18 @@ fn get(url: &str) -> windows::core::Result<Vec<u8>> {
     let mut v = vec![0u8; buf.Length()? as usize];
     DataReader::FromBuffer(&buf)?.ReadBytes(&mut v)?;
     Ok(v)
+}
+
+/// Pobranie przez HTTPS (blad przy statusie != 2xx), najwyzej `max` bajtow.
+#[cfg(not(windows))]
+pub fn get_limited(url: &str, max: u64) -> Result<Vec<u8>, String> {
+    let mut resp = ureq::get(url).header("User-Agent", "WarstwaMusicDeck").call().map_err(|e| e.to_string())?;
+    resp.body_mut().with_config().limit(max).read_to_vec().map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn get(url: &str) -> Result<Vec<u8>, String> {
+    get_limited(url, 300 * 1024 * 1024)
 }
 
 /// "0.6.1" > "0.6.0"; smieci = nie nowsza
@@ -86,6 +103,7 @@ pub fn first_try(version: &str) -> bool {
 }
 
 /// Pobiera, sprawdza podpis, uruchamia instalator i zamyka apke (instalator ja potem wlaczy).
+#[cfg(windows)]
 pub fn install(r: &Release) -> Result<(), String> {
     let exe = fetch(r)?;
     let path = std::env::temp_dir().join(format!("Warstwa_Music_Deck_Setup_{}.exe", r.version));
@@ -101,6 +119,23 @@ pub fn install(r: &Release) -> Result<(), String> {
             .creation_flags(0x0800_0000)   // CREATE_NO_WINDOW
             .spawn();
     }
+    std::process::exit(0);
+}
+
+/// Linux: podmienia plik AppImage na nowy (podpisany) i wlacza go, gdy ta kopia sie zamknie.
+#[cfg(not(windows))]
+pub fn install(r: &Release) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let target = std::env::var("APPIMAGE").ok().filter(|p| !p.is_empty())
+        .ok_or("apka nie jest uruchomiona z AppImage - pobierz nowa wersje recznie")?;
+    let data = fetch(r)?;
+    let tmp = format!("{target}.new");
+    std::fs::write(&tmp, &data).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;    // dzialajaca kopia trzyma stary plik, podmiana jest bezpieczna
+    std::process::Command::new("sh")
+        .args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$0""#, &target, &std::process::id().to_string()])
+        .spawn().map_err(|e| e.to_string())?;
     std::process::exit(0);
 }
 

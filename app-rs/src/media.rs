@@ -82,3 +82,14 @@ impl NowPlaying {
         Some(Track { title, artist, cover: self.cover.clone(), playing, pos: pos.clamp(0.0, end.max(0.0)), end: end.max(0.0) })
     }
 }
+
+/// Klawisze decka -> klawisze multimediow Windows (dziala z kazdym odtwarzaczem).
+pub fn control(cmd: crate::device::Event) {
+    use crate::device::Event;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, keybd_event};
+    let vk: u8 = match cmd { Event::Prev => 0xB1, Event::Play => 0xB3, Event::Next => 0xB0, _ => return };
+    unsafe {
+        keybd_event(vk, 0, KEYBD_EVENT_FLAGS(0), 0);
+        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
