@@ -44,7 +44,7 @@ RELEASES = "hauknaMatata/warstwa-music-deck-releases"
 
 
 def cmd_publish(a):
-    """Bierze instalator z ostatniego udanego buildu CI, podpisuje i wystawia jako wydanie - apki same go znajda."""
+    """Bierze instalator (Windows) i AppImage (Linux) z ostatniego udanego buildu CI, podpisuje i wystawia jako wydanie - apki same go znajda."""
     with open(os.path.join(ROOT, "app-rs", "Cargo.toml"), encoding="utf-8") as f:
         ver = re.search(r'^version = "(.+)"', f.read(), re.M).group(1)
     run = a.run or subprocess.check_output(["gh", "run", "list", "-L1", "--status", "success", "--json", "databaseId",
@@ -52,8 +52,14 @@ def cmd_publish(a):
     tmp = tempfile.mkdtemp()
     subprocess.check_call(["gh", "run", "download", run, "-n", "warstwa-music-deck", "-D", tmp], cwd=ROOT)
     exe = os.path.join(tmp, "dist-ci", "installer", "Warstwa_Music_Deck_Setup.exe")
-    cmd_sign_release(argparse.Namespace(file=exe))
-    subprocess.check_call(["gh", "release", "create", "v" + ver, exe, exe + ".sig", "-R", RELEASES, "--latest",
+    # wersja na Linuksa z tego samego buildu (osobny job, osobny artefakt)
+    subprocess.check_call(["gh", "run", "download", run, "-n", "warstwa-music-deck-linux", "-D", os.path.join(tmp, "linux")], cwd=ROOT)
+    appimage = os.path.join(tmp, "linux", "Warstwa_Music_Deck-x86_64.AppImage")
+    files = []
+    for f in (exe, appimage):
+        cmd_sign_release(argparse.Namespace(file=f))
+        files += [f, f + ".sig"]
+    subprocess.check_call(["gh", "release", "create", "v" + ver, *files, "-R", RELEASES, "--latest",
                            "--title", "Warstwa Music Deck v" + ver, "--notes", a.notes])
     shutil.rmtree(tmp, ignore_errors=True)
     print("wydano v%s - apki pokaza przycisk aktualizacji (sprawdzaja przy starcie i co godzine, same sie instaluja)" % ver)

@@ -105,6 +105,27 @@ Aktualizacja jest bezpieczna: deck przyjmuje tylko kompletny, sprawdzony plik. J
 | Aplikacja zniknęła | Szukaj ikonki obok zegara (czasem pod strzałką **^**). |
 | Inny problem | Napisz do nas przez **warstwa.online**. |
 
+## 7. Linux
+
+1. Pobierz **Warstwa_Music_Deck-x86_64.AppImage** z https://github.com/hauknaMatata/warstwa-music-deck-releases/releases/latest.
+2. Nadaj mu prawo uruchamiania i włącz go:
+   ```
+   chmod +x Warstwa_Music_Deck-x86_64.AppImage
+   ./Warstwa_Music_Deck-x86_64.AppImage
+   ```
+3. **Dostęp do USB (tylko raz):** Linux domyślnie nie pozwala zwykłym programom używać portu decka.
+   Wpisz w terminalu, a potem wyloguj się i zaloguj ponownie:
+   ```
+   sudo usermod -aG dialout $USER
+   ```
+   (Arch / Manjaro: zamiast `dialout` wpisz `uucp`.)
+
+- Muzyka: działa każdy odtwarzacz widoczny w panelu multimediów pulpitu (Spotify, YouTube Music
+  w przeglądarce, VLC, Rhythmbox…).
+- Zamknięcie okna **kończy** aplikację (na Windows chowa ją do zasobnika).
+- Ikonka w zasobniku: w GNOME potrzebne jest rozszerzenie **AppIndicator** (w Ubuntu jest od razu).
+- Aktualizacje działają tak samo: AppImage sam podmienia się na nową, podpisaną wersję.
+
 ---
 
 # Warstwa Music Deck – guide (English)
@@ -139,3 +160,10 @@ Aktualizacja jest bezpieczna: deck przyjmuje tylko kompletny, sprawdzony plik. J
 **Updates**
 - The app updates itself: it checks at start and every hour, then installs the signed update.
 - When new deck firmware is out, click **“New firmware — update deck to v…”**. The deck shows a progress bar; don't unplug it until it restarts (about 10 s).
+
+**Linux**
+- Download **Warstwa_Music_Deck-x86_64.AppImage**, then `chmod +x` it and run it.
+- USB access (once): `sudo usermod -aG dialout $USER`, then log out and back in (Arch: `uucp` instead of `dialout`).
+- Works with any player shown in your desktop's media controls (MPRIS).
+- Closing the window quits the app. GNOME needs the AppIndicator extension for the tray icon.
+- The AppImage updates itself to new signed versions.

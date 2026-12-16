@@ -318,7 +318,8 @@ impl eframe::App for App {
         let (title, artist) = match &track {
             Some(t) if !t.title.is_empty() => (t.title.clone(), t.artist.clone()),
             _ => (tr(lang, "Nic nie gra", "Nothing playing").to_string(),
-                  tr(lang, "Włącz Spotify, YouTube Music albo Apple Music", "Start Spotify, YouTube Music or Apple Music").to_string()),
+                  if cfg!(windows) { tr(lang, "Włącz Spotify, YouTube Music albo Apple Music", "Start Spotify, YouTube Music or Apple Music") }
+                  else { tr(lang, "Włącz Spotify, YouTube Music albo inny odtwarzacz", "Start Spotify, YouTube Music or another player") }.to_string()),
         };
         let tf = font("bold", 18.0);
         let af = FontId::proportional(14.0);
@@ -367,7 +368,8 @@ impl eframe::App for App {
         p.rect_filled(row, 12.0, if resp.hovered() { pal.hover } else { pal.panel });
         p.rect_stroke(row, 12.0, card_stroke, StrokeKind::Inside);
         p.text(pos2(row.left() + 18.0, row.center().y), Align2::LEFT_CENTER,
-               tr(lang, "Uruchamiaj razem z Windows", "Start with Windows"), FontId::proportional(15.0), pal.text);
+               if cfg!(windows) { tr(lang, "Uruchamiaj razem z Windows", "Start with Windows") }
+               else { tr(lang, "Uruchamiaj po zalogowaniu", "Start after login") }, FontId::proportional(15.0), pal.text);
         let sw = Rect::from_center_size(pos2(row.right() - 40.0, row.center().y), vec2(44.0, 24.0));
         p.rect_filled(sw, 12.0, if self.autostart { pal.accent } else { pal.border });
         let kx = if self.autostart { sw.right() - 12.0 } else { sw.left() + 12.0 };
@@ -383,7 +385,8 @@ impl eframe::App for App {
                        tr(lang, "klawisze decka: poprzedni · pauza · następny", "deck keys: previous · pause · next")),
                FontId::proportional(12.0), pal.muted);
         p.text(at(SIZE[0] - 24.0, 576.0), Align2::RIGHT_CENTER,
-               tr(lang, "Zamknięcie okna chowa apkę obok zegara", "Closing the window keeps it next to the clock"),
+               if cfg!(windows) { tr(lang, "Zamknięcie okna chowa apkę obok zegara", "Closing the window keeps it next to the clock") }
+               else { tr(lang, "Zamknięcie okna wyłącza apkę", "Closing the window quits the app") },
                FontId::proportional(12.0), pal.muted);
     }
 }
