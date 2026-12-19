@@ -18,7 +18,21 @@ const FW_BIN: &str = "warstwa_deck.bin";
 pub struct Release { pub version: String, file: String, sig: String }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Upd { None, Available(Release), Busy, Failed(Release) }
+pub enum Upd { None, Available(Release), Busy, Failed(Release), Blocked }
+
+/// Strona wydan - stad mozna pobrac instalator recznie.
+pub const RELEASES_PAGE: &str = "https://github.com/hauknaMatata/warstwa-music-deck-releases/releases/latest";
+
+/// Windows (Smart App Control / App Control) nie pozwolil uruchomic pobranego instalatora.
+pub fn blocked_by_windows(err: &str) -> bool { err.contains("os error 4551") }
+
+/// Otwiera strone wydan w przegladarce.
+pub fn open_releases(_: &crate::State) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(RELEASES_PAGE).spawn();
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("xdg-open").arg(RELEASES_PAGE).spawn();
+}
 
 /// Aktualizacja firmware decka (postep w procentach).
 #[derive(Clone, PartialEq, Debug)]

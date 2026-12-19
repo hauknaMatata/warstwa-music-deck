@@ -284,6 +284,7 @@ impl eframe::App for App {
             Upd::Available(r) => buttons.push(("update", format!("{} v{}", tr(lang, "Aktualizuj do", "Update to"), r.version), false, false, crate::start_update)),
             Upd::Busy => buttons.push(("update", tr(lang, "Pobieram aktualizację…", "Downloading update…").into(), true, false, crate::start_update)),
             Upd::Failed(_) => buttons.push(("update", tr(lang, "Nie udało się — spróbuj ponownie", "Update failed — try again").into(), false, true, crate::start_update)),
+            Upd::Blocked => buttons.push(("update", tr(lang, "Windows zablokował aktualizację — pobierz ręcznie", "Windows blocked the update — download manually").into(), false, true, crate::update::open_releases)),
         }
         let connected = matches!(status, Status::Connected(_));
         match (&fw, &fw_latest, &deck_fw) {

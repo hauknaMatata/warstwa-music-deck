@@ -530,7 +530,8 @@ pub fn start_update(state: &State) {
     std::thread::spawn(move || {
         if let Err(e) = update::install(&r) {
             log(&format!("aktualizacja nieudana: {e}"));
-            st.lock().unwrap().update = update::Upd::Failed(r);
+            // zablokowane przez Windows: ponawianie nic nie da, zostaje pobranie reczne
+            st.lock().unwrap().update = if update::blocked_by_windows(&e) { update::Upd::Blocked } else { update::Upd::Failed(r) };
         }
     });
 }
