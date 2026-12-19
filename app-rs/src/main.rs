@@ -4,6 +4,7 @@
 //! z deckiem, ktory przejdzie sprawdzenie podpisu (device.rs).
 #![windows_subsystem = "windows"]
 
+mod claude;
 mod device;
 mod gui;
 mod graphics;
@@ -482,6 +483,13 @@ fn preview(path: &str) {
         }
     }
     sheet.save(path).expect("zapis podgladu");
+    // motyw Claude we wszystkich stanach: pracuje, wedkuje, kawa, spi
+    let mut moods = image::RgbImage::from_pixel(4 * 306, 250, image::Rgb([60, 60, 60]));
+    let scenes = [(claude::Mood::Work, 3), (claude::Mood::Rest, 0), (claude::Mood::Rest, 121), (claude::Mood::Sleep, 1)];
+    for (i, (m, f)) in scenes.into_iter().enumerate() {
+        image::imageops::replace(&mut moods, &claude::render_at(Some(&demo), Lang::Pl, m, f).to_rgb(), i as i64 * 306 + 5, 5);
+    }
+    moods.save(path.replace(".png", "_claude.png")).expect("zapis podgladu Claude");
 }
 
 /// Przykladowy utwor do podgladu motywow, gdy nic nie gra.

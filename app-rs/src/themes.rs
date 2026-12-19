@@ -27,10 +27,10 @@ pub fn texts(l: Lang) -> Texts {
 }
 
 /// (klucz w ustawieniach, nazwa PL, nazwa EN)
-pub const THEMES: [(&str, &str, &str); 7] = [
+pub const THEMES: [(&str, &str, &str); 8] = [
     ("skull", "Czaszka", "Skull"), ("neon", "Neon", "Neon"), ("retro", "Retro", "Retro"),
     ("vinyl", "Winyl", "Vinyl"), ("minimal", "Minimal biały", "Minimal white"), ("minimal_dark", "Minimal czarny", "Minimal black"),
-    ("blue", "Niebieski", "Blue"),
+    ("blue", "Niebieski", "Blue"), ("claude", "Claude", "Claude"),
 ];
 pub const DEFAULT: &str = "skull";
 
@@ -68,6 +68,7 @@ pub fn render(theme: &str, st: Option<&Track>, lang: Lang, anim: &Anim) -> Canva
         "blue" => blue(st, lang),
         "retro" => retro(st, lang),
         "vinyl" => vinyl(st, lang, anim),
+        "claude" => crate::claude::render(st, lang),
         _ => skull(st, lang),
     }
 }

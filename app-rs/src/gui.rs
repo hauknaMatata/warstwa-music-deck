@@ -137,7 +137,7 @@ impl App {
         self.animating = self.anim.step(playing, self.anim_at.elapsed().as_secs_f32()) && themes::animated(&theme);
         self.anim_at = Instant::now();
         let key = (ver, theme.clone(), lang, if themes::animated(&theme) { self.anim } else { themes::Anim::default() });
-        if key != self.preview_key {
+        if key != self.preview_key || theme == "claude" {   // Claude: scena zalezy od czasu i stanu Claude
             self.preview.set(rgb(&themes::render(&theme, track.as_ref(), lang, &self.anim).to_rgb()), TextureOptions::LINEAR);
             self.preview_key = key;
         }
