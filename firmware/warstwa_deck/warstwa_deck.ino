@@ -14,7 +14,7 @@
 #include "splash.h"            // ekrany startowe PL/EN (vendor_tools/build_splash.py)
 #include <Update.h>
 
-#define FW_VERSION "1.1.2"     // podnies przy kazdym wydaniu (vendor_tool.py publish-firmware)
+#define FW_VERSION "1.2.0"     // podnies przy kazdym wydaniu (vendor_tool.py publish-firmware)
 
 #define TFT_CS   5             // SCL=18, SDA=23 (sprzetowe SPI)
 #define TFT_DC   16
@@ -228,6 +228,29 @@ void receiveUpdate() {
   ESP.restart();
 }
 
+// Bufor klatki: caly prostokat najpierw do RAM, potem na ekran jednym ruchem (bez "zjezdzania" z gory na dol).
+// Kawalki po 24 wiersze, bo duzy jeden blok czesto sie nie miesci w pamieci ESP32.
+const int SEG_PX = W * 24, NSEG = (W * H + SEG_PX - 1) / SEG_PX;
+uint16_t *seg[NSEG];
+bool segTried = false, segOk = false;
+
+bool frameBuffer() {
+  if (segTried) return segOk;
+  segTried = true;
+  for (int i = 0; i < NSEG; i++) {
+    seg[i] = (uint16_t *)malloc(SEG_PX * 2);
+    if (!seg[i]) { while (i--) free(seg[i]); return segOk = false; }   // za malo pamieci: rysujemy jak dawniej
+  }
+  return segOk = true;
+}
+
+bool dropFrameBuffer() {                  // zwalnia bufor; klatki rysujemy wtedy jak dawniej
+  if (!segOk) return false;
+  for (int i = 0; i < NSEG; i++) free(seg[i]);
+  segOk = false;
+  return true;
+}
+
 void receiveFrame() {
   uint16_t r[4];
   if (!readExact((uint8_t *)r, 8)) return;
@@ -235,15 +258,29 @@ void receiveFrame() {
   if (w == 0 || h == 0 || x + w > W || y + h > H) return;       // zle wymiary - ignoruj
   int32_t left = (int32_t)w * h;
   bool draw = !menuOpen;                  // w menu odbieramy klatki (apka czeka na 'K'), ale ich nie rysujemy
-  if (draw) { tft.startWrite(); tft.setAddrWindow(x, y, w, h); }
+  bool buffered = draw && frameBuffer();
+  if (draw && !buffered) { tft.startWrite(); tft.setAddrWindow(x, y, w, h); }
+  int32_t at = 0;
+  bool whole = true;
   while (left > 0) {
     int n = min((int32_t)CHUNK, left);
-    if (!readExact((uint8_t *)buf, n * 2)) break;
-    if (draw) tft.writePixels(buf, n);
+    if (!readExact((uint8_t *)buf, n * 2)) { whole = false; break; }
+    if (buffered) {
+      for (int done = 0; done < n;) {        // kawalek moze przejsc przez granice segmentow
+        int s = (at + done) / SEG_PX, o = (at + done) % SEG_PX, k = min(n - done, SEG_PX - o);
+        memcpy(seg[s] + o, buf + done, k * 2);
+        done += k;
+      }
+      at += n;
+    } else if (draw) tft.writePixels(buf, n);
     left -= n;
     Serial.write('K');
   }
-  if (draw) tft.endWrite();
+  if (buffered && whole) {                   // cala klatka naraz; urwana zostaje niewidoczna
+    tft.startWrite(); tft.setAddrWindow(x, y, w, h);
+    for (int32_t done = 0; done < at; done += SEG_PX) tft.writePixels(seg[done / SEG_PX], min((int32_t)SEG_PX, at - done));
+    tft.endWrite();
+  } else if (draw && !buffered) tft.endWrite();
   // klatka zamalowala naklejke - od razu narysuj ja pod aktualnym katem
   if (draw && spinD && x < spinX + spinD && spinX < x + w && y < spinY + spinD && spinY < y + h) drawSpin();
   if (draw && armW && x < armX + armW && armX < x + w && y < armY + armH && armY < y + h) drawArm();
@@ -325,6 +362,11 @@ void receiveArm() {
     free(armBg); delete armCv;
     armBg = (uint16_t *)malloc(w * h * 2);
     armCv = new GFXcanvas16(w, h);
+    if ((!armBg || !armCv->getBuffer()) && dropFrameBuffer()) {   // ramie winyla wazniejsze niz bufor klatki
+      free(armBg); delete armCv;
+      armBg = (uint16_t *)malloc(w * h * 2);
+      armCv = new GFXcanvas16(w, h);
+    }
     if (!armBg || !armCv->getBuffer()) { armW = 0; return; }
   }
   int32_t left = (int32_t)w * h, at = 0;

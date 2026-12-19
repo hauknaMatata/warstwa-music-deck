@@ -19,6 +19,27 @@ pub struct NowPlaying {
     key: (String, String),
     cover: Option<RgbImage>,
     tries: u8,
+    clock: Clock,
+}
+
+/// Wlasny zegar utworu. Odtwarzacze (np. Apple Music) nie zawsze odswiezaja pozycje w Windows przy pauzie
+/// i wznowieniu, wiec liczymy czas sami i wierzymy systemowi tylko, gdy poda nowa pozycje (np. po przewinieciu).
+#[derive(Default)]
+struct Clock { raw: i64, pos: f64, at: Option<std::time::Instant>, playing: bool }
+
+impl Clock {
+    fn now(&self) -> f64 {
+        self.pos + match (self.playing, self.at) { (true, Some(t)) => t.elapsed().as_secs_f64(), _ => 0.0 }
+    }
+    /// raw = pozycja od systemu (bez doliczania), reported = z doliczonym czasem od jej odczytu
+    fn update(&mut self, fresh: bool, raw: i64, reported: f64, playing: bool) -> f64 {
+        if fresh || raw != self.raw || self.at.is_none() {
+            *self = Clock { raw, pos: reported, at: Some(std::time::Instant::now()), playing };
+        } else if playing != self.playing {
+            *self = Clock { raw, pos: self.now(), at: Some(std::time::Instant::now()), playing };
+        }
+        self.now()
+    }
 }
 
 fn now_ticks_1601() -> i64 {
@@ -45,7 +66,7 @@ fn read_cover(s: &Session) -> Option<RgbImage> {
 
 impl NowPlaying {
     pub fn new() -> windows::core::Result<Self> {
-        Ok(NowPlaying { mgr: Manager::RequestAsync()?.join()?, key: Default::default(), cover: None, tries: 0 })
+        Ok(NowPlaying { mgr: Manager::RequestAsync()?.join()?, key: Default::default(), cover: None, tries: 0, clock: Clock::default() })
     }
 
     /// Nowy utwor, a okladka jeszcze sie nie wczytala (najwyzej kilka prob).
@@ -63,13 +84,15 @@ impl NowPlaying {
         let tl = s.GetTimelineProperties().ok()?;
         let start = tl.StartTime().map(|t| t.duration).unwrap_or(0);
         let end = (tl.EndTime().map(|t| t.duration).unwrap_or(0) - start) as f64 / TICKS;
-        let mut pos = (tl.Position().map(|t| t.duration).unwrap_or(0) - start) as f64 / TICKS;
+        let raw = tl.Position().map(|t| t.duration).unwrap_or(0);
+        let mut pos = (raw - start) as f64 / TICKS;
         if playing && end > 0.0 {   // system podaje pozycje tylko przy zdarzeniach - doliczamy czas od wtedy
             if let Ok(t) = tl.LastUpdatedTime() {
                 pos += (now_ticks_1601() - t.universal_time) as f64 / TICKS;
             }
         }
         let key = (title.clone(), artist.clone());
+        let pos = self.clock.update(key != self.key, raw, pos, playing);
         if key != self.key {
             self.key = key;
             self.cover = None;
@@ -91,5 +114,24 @@ pub fn control(cmd: crate::device::Event) {
     unsafe {
         keybd_event(vk, 0, KEYBD_EVENT_FLAGS(0), 0);
         keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Clock;
+
+    #[test]
+    fn clock_pause_resume() {
+        let mut c = Clock::default();
+        assert_eq!(c.update(true, 100, 10.0, true), 10.0_f64.max(c.now()).min(10.1));
+        // pauza bez nowej pozycji od systemu: zatrzymujemy sie tam, gdzie bylismy
+        let p = c.update(false, 100, 10.0, false);
+        assert!((10.0..10.1).contains(&p));
+        // wznowienie z "doliczona" przerwa od systemu (stara pozycja + 60 s) - ignorujemy, gramy dalej od pauzy
+        let r = c.update(false, 100, 70.0, true);
+        assert!((p - r).abs() < 0.05, "{p} {r}");
+        // system podal nowa pozycje (przewiniecie) - wierzymy jej
+        assert!((c.update(false, 555, 42.0, true) - 42.0).abs() < 0.05);
     }
 }

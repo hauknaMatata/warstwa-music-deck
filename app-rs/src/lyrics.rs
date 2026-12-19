@@ -11,7 +11,15 @@ use crate::themes::{Lang, Track};
 /// Wyprzedzenie: wyslanie zmienionego obrazu na deck (2 Mbit/s) trwa ok. 0,3 s, wiec rysujemy linijke wczesniej,
 /// zeby pojawila sie na ekranie dokladnie wtedy, kiedy jest spiewana.
 /// shortcut: stala zmierzona dla calego ekranu; przy mniejszych zmianach linijka wpada odrobine za wczesnie.
-pub const LEAD: f64 = 0.35;
+/// Ile trwa wyslanie klatki na decka (ms): tyle wczesniej rysujemy tekst. Ustawia petla decka.
+pub static LEAD_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(350);
+
+/// Duze klatki (zmiana wiersza) ustawiaja wyprzedzenie od razu, male obnizaja je powoli.
+pub fn note_send(ms: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let prev = LEAD_MS.load(Relaxed);
+    LEAD_MS.store(ms.max(prev * 19 / 20).clamp(60, 1500), Relaxed);
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line { pub t: f64, pub text: String }
@@ -85,7 +93,7 @@ pub fn lyrics_for(st: &Track) -> Lyr {
 
 /// Pozycja w utworze teraz (od chwili odczytu z odtwarzacza) plus wyprzedzenie.
 pub fn pos_now(st: &Track) -> f64 {
-    let p = st.pos + if st.playing { st.at.elapsed().as_secs_f64() + LEAD } else { 0.0 };
+    let p = st.pos + if st.playing { st.at.elapsed().as_secs_f64() + LEAD_MS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000.0 } else { 0.0 };
     if st.end > 0.0 { p.min(st.end) } else { p }
 }
 

@@ -207,9 +207,13 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
             deck.spin_speed(speed)?;
             spin_speed = Some(speed);
         }
+        let sent = Instant::now();
+        let mut any = false;
         for rect in device::dirty_rects(&frame, last.as_deref()) {
             deck.send(&frame, rect, on_event)?;
+            any = true;
         }
+        if any && themes::live(&theme) { lyrics::note_send(sent.elapsed().as_millis() as u32 + 30); }
         last = Some(frame);
         let waits = if themes::live(&theme) { 5 } else { 25 };   // tekst piosenki: co 0,1 s, reszta do 0,5 s
         for _ in 0..waits {                       // nowa klatka od razu po zmianie
