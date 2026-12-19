@@ -484,11 +484,11 @@ fn preview(path: &str) {
     }
     sheet.save(path).expect("zapis podgladu");
     // motyw Claude we wszystkich stanach: pracuje, wedkuje, kawa, spi
-    let mut moods = image::RgbImage::from_pixel(4 * 306, 250, image::Rgb([60, 60, 60]));
-    let scenes = [(claude::Mood::Work, 3), (claude::Mood::Rest, 0), (claude::Mood::Rest, 121), (claude::Mood::Sleep, 1)];
+    use claude::Scene::*;
+    let mut moods = image::RgbImage::from_pixel(5 * 306, 250, image::Rgb([60, 60, 60]));
     let lim = claude::Limits { five_hour: Some(23.0), week: Some(91.0) };
-    for (i, (m, f)) in scenes.into_iter().enumerate() {
-        image::imageops::replace(&mut moods, &claude::render_at(Some(&demo), Lang::Pl, m, lim, f).to_rgb(), i as i64 * 306 + 5, 5);
+    for (i, sc) in [Laptop, Fishing, Coffee, Dance, Sleep].into_iter().enumerate() {
+        image::imageops::replace(&mut moods, &claude::render_at(Some(&demo), Lang::Pl, sc, lim, 3).to_rgb(), i as i64 * 306 + 5, 5);
     }
     moods.save(path.replace(".png", "_claude.png")).expect("zapis podgladu Claude");
 }

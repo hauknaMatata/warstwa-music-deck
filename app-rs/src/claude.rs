@@ -190,39 +190,60 @@ fn tick() -> u64 {
 const WF: f32 = W as f32;
 const SCENE_H: f32 = 150.0;
 
-pub fn render(st: Option<&Track>, lang: Lang) -> Canvas {
-    let (m, l) = status();
-    render_at(st, lang, m, l, tick())
+/// Co widac na decku. Odpoczynek zmienia zajecie co minute; taniec tylko gdy gra muzyka i nie zawsze.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Scene { Laptop, Fishing, Coffee, Dance, Sleep }
+
+pub fn scene(mood: Mood, playing: bool, f: u64) -> Scene {
+    match mood {
+        Mood::Work => Scene::Laptop,
+        Mood::Sleep => Scene::Sleep,
+        Mood::Rest => {
+            let opts: &[Scene] = if playing { &[Scene::Dance, Scene::Fishing, Scene::Dance, Scene::Coffee] }
+                                 else { &[Scene::Fishing, Scene::Coffee] };
+            let minute = f / 120;
+            opts[((minute * 7 + 3) % opts.len() as u64) as usize]
+        }
+    }
 }
 
-pub fn render_at(st: Option<&Track>, lang: Lang, mood: Mood, lim: Limits, f: u64) -> Canvas {
-    let night = mood == Mood::Sleep;
+pub fn render(st: Option<&Track>, lang: Lang) -> Canvas {
+    let (m, l) = status();
+    let f = tick();
+    render_at(st, lang, scene(m, st.is_some_and(|t| t.playing), f), l, f)
+}
+
+pub fn render_at(st: Option<&Track>, lang: Lang, sc: Scene, lim: Limits, f: u64) -> Canvas {
+    let night = sc == Scene::Sleep;
+    let dance = sc == Scene::Dance;
     let (sky, text, dim) = if night { ((16, 18, 40), (230, 230, 240), (130, 130, 160)) }
+                           else if dance { ((34, 18, 52), (240, 236, 250), (160, 140, 190)) }
                            else { ((244, 239, 228), INK, (120, 112, 100)) };
     let mut c = Canvas::new(sky);
     let s = 6.0;                         // piksel maskotki
     let odd = f % 2 == 1;
     let (b, r) = ("segoeuib.ttf", "segoeui.ttf");
     let pl = lang == Lang::Pl;
-    let label = match mood {
-        Mood::Work => if pl { "Claude pracuje" } else { "Claude is working" },
-        Mood::Rest => if pl { "Claude odpoczywa" } else { "Claude is resting" },
-        Mood::Sleep => if pl { "Claude śpi" } else { "Claude is asleep" },
+    let label = match sc {
+        Scene::Laptop => if pl { "Claude pracuje" } else { "Claude is working" },
+        Scene::Fishing | Scene::Coffee => if pl { "Claude odpoczywa" } else { "Claude is resting" },
+        Scene::Dance => if pl { "Claude tańczy" } else { "Claude is dancing" },
+        Scene::Sleep => if pl { "Claude śpi" } else { "Claude is asleep" },
     };
-    match mood {
-        Mood::Work => {
-            // biurko z laptopem, ramiona na zmiane "pisza", na ekranie przybywa linii kodu
+    match sc {
+        Scene::Laptop => {
+            // siedzi przy laptopie, lapki na zmiane pisza, na ekranie przybywa kodu
             c.rect(0.0, 118.0, WF, 124.0, (150, 110, 80));
-            clawd(&mut c, 40.0, 70.0, s, true, if odd { [0.0, 1.0] } else { [1.0, 0.0] });
-            c.rrect(150.0, 40.0, 260.0, 112.0, 6.0, (40, 44, 52));
-            c.rect(140.0, 112.0, 270.0, 118.0, (90, 94, 104));
+            clawd(&mut c, 30.0, 70.0, s, true, if odd { [0.0, 1.0] } else { [1.0, 0.0] });
+            c.rrect(124.0, 44.0, 224.0, 112.0, 6.0, (40, 44, 52));
+            c.rect(116.0, 112.0, 232.0, 118.0, (90, 94, 104));
             for i in 0..(f % 6 + 1) {
-                let y = 52.0 + i as f32 * 9.0;
-                let w = [60.0, 40.0, 75.0, 30.0, 55.0, 45.0][i as usize];
-                c.rect(162.0 + (i % 2) as f32 * 10.0, y, 162.0 + w, y + 4.0, if i % 3 == 0 { ORANGE } else { (150, 200, 160) });
+                let y = 56.0 + i as f32 * 8.5;
+                let w = [56.0, 36.0, 70.0, 28.0, 50.0, 42.0][i as usize];
+                c.rect(134.0 + (i % 2) as f32 * 9.0, y, 134.0 + w, y + 4.0, if i % 3 == 0 { ORANGE } else { (150, 200, 160) });
             }
         }
-        Mood::Rest if (f / 120) % 2 == 0 => {
+        Scene::Fishing => {
             // wedkowanie z pomostu: splawik podskakuje na falach
             let water = (90, 150, 200);
             c.rect(0.0, 100.0, WF, SCENE_H, water);
@@ -235,71 +256,96 @@ pub fn render_at(st: Option<&Track>, lang: Lang, mood: Mood, lim: Limits, f: u64
             c.rect(90.0, 106.0, 98.0, SCENE_H, (110, 78, 54));
             clawd(&mut c, 30.0, 48.0, s, true, [0.0, 1.0]);
             let bob = if odd { 2.0 } else { -1.0 };
-            c.polyline(&[(104.0, 64.0), (170.0, 22.0)], 3.0, (90, 60, 40));   // wedka
-            c.polyline(&[(170.0, 22.0), (200.0, 104.0 + bob)], 1.0, (60, 60, 60));
-            c.circle(200.0, 104.0 + bob, 5.0, (230, 60, 50));
-            c.rect(195.0, 104.0 + bob, 205.0, 109.0 + bob, (250, 250, 250));
-            c.circle(250.0, 30.0, 16.0, (250, 200, 80));            // slonce
+            c.polyline(&[(104.0, 64.0), (170.0, 30.0)], 3.0, (90, 60, 40));   // wedka
+            c.polyline(&[(170.0, 30.0), (196.0, 104.0 + bob)], 1.0, (60, 60, 60));
+            c.circle(196.0, 104.0 + bob, 5.0, (230, 60, 50));
+            c.rect(191.0, 104.0 + bob, 201.0, 109.0 + bob, (250, 250, 250));
+            c.circle(140.0, 24.0, 14.0, (250, 200, 80));            // slonce
         }
-        Mood::Rest => {
+        Scene::Coffee => {
             // przerwa na kawe: para unosi sie z kubka
             c.rect(0.0, 118.0, WF, 124.0, (150, 110, 80));
-            clawd(&mut c, 60.0, 70.0, s, true, [0.0, 1.0]);
-            c.rrect(150.0, 92.0, 176.0, 118.0, 3.0, (250, 250, 250));
-            c.ring(180.0, 104.0, 7.0, 3.0, (250, 250, 250));
+            clawd(&mut c, 50.0, 70.0, s, true, [0.0, 1.0]);
+            c.rrect(140.0, 92.0, 166.0, 118.0, 3.0, (250, 250, 250));
+            c.ring(170.0, 104.0, 7.0, 3.0, (250, 250, 250));
             for i in 0..3 {
                 let y = 84.0 - ((f + i) % 3) as f32 * 14.0;
-                c.circle(158.0 + i as f32 * 6.0, y, 3.0, (200, 196, 190));
+                c.circle(148.0 + i as f32 * 6.0, y, 3.0, (200, 196, 190));
             }
         }
-        Mood::Sleep => {
-            // spi na lezaco, nad nim rosnace "Z", ksiezyc i gwiazdy
+        Scene::Dance => {
+            // parkiet z migajacymi plytkami, maskotka skacze w rytm, lecace nutki
+            let tiles = [(230, 70, 140), (70, 120, 230), (250, 200, 70), (90, 210, 150)];
+            for i in 0..12 {
+                let x = i as f32 * 25.0;
+                c.rect(x, 118.0, x + 24.0, 124.0, tiles[(i + f as usize) % 4]);
+            }
+            let up = if odd { 6.0 } else { 0.0 };
+            clawd(&mut c, 70.0, 64.0 + 6.0 - up, s, true, if odd { [1.0, 1.0] } else { [0.0, 1.0] });
+            for i in 0..3u64 {
+                let k = ((f + i * 2) % 4) as f32;
+                c.text(170.0 + i as f32 * 18.0, 96.0 - k * 14.0 - i as f32 * 6.0, "\u{266A}", t("seguisym.ttf", 16.0), tiles[i as usize], "mm");
+            }
+            c.circle(40.0, 30.0, 10.0, (200, 200, 210));               // kula disco
+            for (dx, dy) in [(-4.0, -4.0), (3.0, 2.0), (-2.0, 5.0)] {
+                c.rect(40.0 + dx, 30.0 + dy, 42.0 + dx, 32.0 + dy, if odd { (255, 255, 255) } else { (150, 150, 170) });
+            }
+        }
+        Scene::Sleep => {
+            // spi, nad nim rosnace "Z", ksiezyc i gwiazdy
             c.rect(0.0, 118.0, WF, 124.0, (50, 50, 80));
-            clawd(&mut c, 70.0, 70.0, s, false, [0.0, 0.0]);
-            c.circle(250.0, 32.0, 14.0, (240, 236, 200));
-            c.circle(256.0, 28.0, 12.0, sky);
-            for (x, y) in [(30.0, 52.0), (150.0, 14.0), (200.0, 40.0), (160.0, 60.0)] { c.rect(x, y, x + 2.0, y + 2.0, dim); }
+            clawd(&mut c, 50.0, 70.0, s, false, [0.0, 0.0]);
+            c.circle(150.0, 26.0, 13.0, (240, 236, 200));
+            c.circle(156.0, 22.0, 11.0, sky);
+            for (x, y) in [(30.0, 52.0), (110.0, 14.0), (190.0, 30.0), (200.0, 70.0)] { c.rect(x, y, x + 2.0, y + 2.0, dim); }
             for i in 0..3u64 {
                 let k = ((f + i) % 3) as f32;
-                c.text(170.0 + i as f32 * 16.0 + k * 4.0, 70.0 - i as f32 * 14.0 - k * 4.0, "Z", t(b, 12.0 + i as f32 * 5.0), text, "mm");
+                c.text(150.0 + i as f32 * 16.0 + k * 4.0, 72.0 - i as f32 * 12.0 - k * 3.0, "Z", t(b, 12.0 + i as f32 * 5.0), text, "mm");
             }
         }
     }
-    c.text(WF / 2.0, SCENE_H - 14.0, label, t(b, 15.0), if night { text } else { INK }, "mm");
+    c.text(WF / 2.0, SCENE_H - 14.0, label, t(b, 15.0), if night || dance { text } else { INK }, "mm");
 
-    // limity planu w lewym gornym rogu: 5 h i tydzien
-    let rows = [("5 h", lim.five_hour), (if pl { "tydz." } else { "week" }, lim.week)];
-    for (i, (name, pct)) in rows.into_iter().enumerate() {
-        let Some(pct) = pct else { continue };
-        let y = 12.0 + i as f32 * 16.0;
-        c.text(10.0, y, name, t(b, 11.0), text, "lm");
-        c.rect(46.0, y - 2.5, 106.0, y + 2.5, mix(sky, text, 0.18));
-        c.rect(46.0, y - 2.5, 46.0 + 60.0 * pct as f32 / 100.0, y + 2.5, if pct >= 90.0 { (220, 50, 50) } else { ORANGE });
-        c.text(112.0, y, &format!("{pct:.0}%"), t(b, 11.0), text, "lm");
+    // limit 5 h: kolo z procentami w prawym gornym rogu; tydzien pod nim
+    if let Some(pct) = lim.five_hour {
+        let (cx, cy, rr) = (258.0, 40.0, 26.0);
+        let col = if pct >= 90.0 { (220, 50, 50) } else { ORANGE };
+        c.ring(cx, cy, rr, 7.0, mix(sky, text, 0.15));
+        if pct > 0.5 { c.arc(cx, cy, rr - 3.5, -90.0, -90.0 + 360.0 * pct as f32 / 100.0, 7.0, col); }
+        c.text(cx, cy - 2.0, &format!("{pct:.0}%"), t(b, 15.0), text, "mm");
+        c.text(cx, cy + 12.0, "5 h", t(r, 10.0), dim, "mm");
+    }
+    if let Some(pct) = lim.week {
+        let name = if pl { "tydzień" } else { "week" };
+        c.text(258.0, 80.0, &format!("{name} {pct:.0}%"), t(b, 11.0), if pct >= 90.0 { (220, 50, 50) } else { text }, "mm");
     }
 
-    // muzyka pod scena
-    let panel = mix(sky, if night { (255, 255, 255) } else { (0, 0, 0) }, 0.07);
+    // muzyka pod scena: okladka z tytulem wysrodkowane
+    let panel = mix(sky, if night || dance { (255, 255, 255) } else { (0, 0, 0) }, 0.07);
     c.rect(0.0, SCENE_H, WF, 240.0, panel);
     let Some(st) = st else {
         let idle = if pl { "nic nie gra" } else { "nothing playing" };
         c.text(WF / 2.0, 195.0, idle, t(r, 15.0), dim, "mm");
         return c;
     };
-    match &st.cover {
-        Some(img) => c.cover(img, 12, 162, 66),
-        None => { c.rect(12.0, 162.0, 78.0, 228.0, dim); c.text(45.0, 195.0, "\u{266A}", t("seguisym.ttf", 30.0), panel, "mm"); }
-    }
     let title = if st.title.is_empty() { "???" } else { &st.title };
-    let ft = c.shrink(title, b, &[18.0, 16.0, 14.0], WF - 100.0);
-    let s1 = c.fit(title, ft, WF - 100.0);
-    c.text(90.0, 178.0, &s1, ft, text, "lm");
-    let s2 = c.fit(&st.artist, t(r, 14.0), WF - 100.0);
-    c.text(90.0, 199.0, &s2, t(r, 14.0), dim, "lm");
+    let max_text = WF - 24.0 - 66.0 - 14.0;
+    let ft = c.shrink(title, b, &[18.0, 16.0, 14.0], max_text);
+    let s1 = c.fit(title, ft, max_text);
+    let s2 = c.fit(&st.artist, t(r, 14.0), max_text);
+    let tw = c.text_width(&s1, ft).max(c.text_width(&s2, t(r, 14.0))).max(120.0);
+    let x0 = ((WF - (66.0 + 14.0 + tw)) / 2.0).round();
+    let tx = x0 + 80.0;
+    match &st.cover {
+        Some(img) => c.cover(img, x0 as i32, 162, 66),
+        None => { c.rect(x0, 162.0, x0 + 66.0, 228.0, dim); c.text(x0 + 33.0, 195.0, "\u{266A}", t("seguisym.ttf", 30.0), panel, "mm"); }
+    }
+    c.text(tx, 180.0, &s1, ft, text, "lm");
+    c.text(tx, 201.0, &s2, t(r, 14.0), dim, "lm");
     if st.end > 0.0 {
         let p = (st.pos / st.end).clamp(0.0, 1.0) as f32;
-        c.rect(90.0, 218.0, WF - 12.0, 221.0, mix(panel, dim, 0.5));
-        c.rect(90.0, 218.0, 90.0 + (WF - 102.0) * p, 221.0, ORANGE);
+        c.rect(tx, 218.0, tx + tw, 221.0, mix(panel, dim, 0.5));
+        c.rect(tx, 218.0, tx + tw * p, 221.0, ORANGE);
     }
     c
 }
@@ -320,6 +366,15 @@ mod tests {
         assert_eq!(classify(900.0, tool), Mood::Rest);
         assert_eq!(classify(4000.0, done), Mood::Sleep);
         assert_eq!(classify(300.0, r#"{"message":{"role":"user","content":"[Request interrupted by user]"}}"#), Mood::Rest);
+    }
+
+    #[test]
+    fn scenes() {
+        assert_eq!(scene(Mood::Work, true, 0), Scene::Laptop);
+        assert_eq!(scene(Mood::Sleep, true, 0), Scene::Sleep);
+        let rest = |playing| (0..20u64).map(|m| scene(Mood::Rest, playing, m * 120)).collect::<Vec<_>>();
+        assert!(!rest(false).contains(&Scene::Dance));                        // bez muzyki nie tanczy
+        assert!(rest(true).contains(&Scene::Dance) && rest(true).contains(&Scene::Fishing));   // z muzyka czasem tanczy
     }
 
     #[test]
