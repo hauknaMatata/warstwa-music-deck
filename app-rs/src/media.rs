@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn clock_pause_resume() {
         let mut c = Clock::default();
-        assert_eq!(c.update(true, 100, 10.0, true), 10.0_f64.max(c.now()).min(10.1));
+        assert!((10.0..10.05).contains(&c.update(true, 100, 10.0, true)));
         // pauza bez nowej pozycji od systemu: zatrzymujemy sie tam, gdzie bylismy
         let p = c.update(false, 100, 10.0, false);
         assert!((10.0..10.1).contains(&p));
