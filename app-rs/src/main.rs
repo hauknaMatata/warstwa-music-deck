@@ -7,6 +7,7 @@
 mod claude;
 mod device;
 mod gui;
+mod lyrics;
 mod graphics;
 #[cfg_attr(windows, path = "media.rs")]
 #[cfg_attr(not(windows), path = "media_linux.rs")]
@@ -210,7 +211,8 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
             deck.send(&frame, rect, on_event)?;
         }
         last = Some(frame);
-        for _ in 0..25 {                          // do 0,5 s, ale nowa klatka od razu po zmianie
+        let waits = if themes::live(&theme) { 5 } else { 25 };   // tekst piosenki: co 0,1 s, reszta do 0,5 s
+        for _ in 0..waits {                       // nowa klatka od razu po zmianie
             deck.poll(on_event)?;
             std::thread::sleep(Duration::from_millis(20));
             let s = state.lock().unwrap();
@@ -491,6 +493,16 @@ fn preview(path: &str) {
         image::imageops::replace(&mut moods, &claude::render_at(Some(&demo), Lang::Pl, sc, lim, 3).to_rgb(), i as i64 * 306 + 5, 5);
     }
     moods.save(path.replace(".png", "_claude.png")).expect("zapis podgladu Claude");
+    // motywy z tekstem: przykladowe linijki (bez sieci), aktualna linijka w polowie
+    let lines = std::sync::Arc::new(lyrics::parse_lrc("[01:05.00] Jade przez miasto nocą\n[01:11.00] Światła migają za szybą\n[01:16.00] Głośniej, jeszcze głośniej\n[01:20.00] Cały świat gra ze mną\n[01:25.00] Nie zatrzymuj się"));
+    let found = lyrics::Lyr::Found(lines);
+    let mut ly = image::RgbImage::from_pixel(4 * 306, 250, image::Rgb([60, 60, 60]));
+    let views = [lyrics::ipod(Some(&demo), &found, 72.0, Lang::Pl), lyrics::ipod(Some(&demo), &found, 76.6, Lang::Pl),
+                 lyrics::apple(Some(&demo), &found, 75.0, Lang::Pl), lyrics::apple(Some(&demo), &lyrics::Lyr::Pending, 75.0, Lang::Pl)];
+    for (i, v) in views.iter().enumerate() {
+        image::imageops::replace(&mut ly, &v.to_rgb(), i as i64 * 306 + 5, 5);
+    }
+    ly.save(path.replace(".png", "_tekst.png")).expect("zapis podgladu tekstu");
 }
 
 /// Przykladowy utwor do podgladu motywow, gdy nic nie gra.
@@ -499,7 +511,7 @@ pub fn demo_track() -> Track {
     for (x, y, p) in cover.enumerate_pixels_mut() {
         p.0 = [(x * 255 / 299) as u8, (y * 255 / 299) as u8, 200];
     }
-    Track { title: "Nocna jazda".into(), artist: "Warstwa".into(), cover: Some(cover), playing: true, pos: 75.0, end: 220.0 }
+    Track { title: "Nocna jazda".into(), artist: "Warstwa".into(), cover: Some(cover), playing: true, pos: 75.0, end: 220.0, at: Instant::now() }
 }
 
 /// Przycisk "Aktualizuj": pobiera i uruchamia instalator w tle.

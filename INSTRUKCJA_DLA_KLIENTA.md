@@ -60,10 +60,13 @@ W menu języka **środkowy** klawisz przełącza Polski / English. Przytrzymaj z
   - **Neon**,
   - **Retro**,
   - **Winyl**: płyta kręci się, a igła najeżdża na nią przy odtwarzaniu,
-  - **Minimal biały**,
-  - **Minimal czarny**,
+  - **Biały**,
+  - **Czarny**,
   - **Niebieski**,
-  - **Claude**: maskotka Claude Code pokazuje, czy Claude pracuje, odpoczywa (wędkuje albo pije kawę) czy śpi, a pod nią gra muzyka.
+  - **Claude**: maskotka Claude Code pokazuje, czy Claude pracuje, odpoczywa (wędkuje albo pije kawę) czy śpi, a pod nią gra muzyka. Kiedy leci muzyka, czasem tańczy,
+  - **iPod**: duże niebieskie słowa piosenki na białym ekranie, wpadają słowo po słowie,
+  - **Tekst**: jak w Apple Music: okładka po lewej, tekst piosenki po prawej, rozmyte kolorowe tło.
+- Teksty piosenek pobierają się z darmowej bazy LRCLIB (wysyłany jest tylko tytuł, wykonawca i długość utworu). Jeśli bazy nie ma danej piosenki, pokazuje się „brak tekstu”.
 - **Połącz plan Claude**: na motywie Claude pokazuje zużycie limitów planu Pro/Max (5 h i tydzień). Dane przychodzą z Claude Code w terminalu, po pierwszej wiadomości. Jeśli masz już własny pasek stanu w Claude Code, aplikacja go nie nadpisze.
 - **Język**: Polski / English, na decku i w aplikacji.
 - **Wygląd aplikacji**: Ciemny / Jasny.
@@ -153,10 +156,12 @@ Aktualizacja jest bezpieczna: deck przyjmuje tylko kompletny, sprawdzony plik. J
   - Neon
   - Retro
   - Vinyl (the record spins while playing)
-  - Minimal white
-  - Minimal black
+  - White
+  - Black
   - Blue
   - Claude: the Claude Code mascot shows whether Claude is working, resting (fishing or having coffee) or asleep, with music below.
+  - iPod: big blue song lyrics on a white screen, word by word
+  - Lyrics: Apple Music style: cover on the left, synced lyrics on the right
 - **Connect Claude plan**: shows your Pro/Max plan limits (5 h and week) on the Claude theme. Data comes from Claude Code in the terminal after your first message.
 - Language, light/dark look, start with Windows.
 - Closing the window keeps the app next to the clock. Use **Quit** in the tray icon menu to exit.

@@ -79,7 +79,7 @@ impl NowPlaying {
             self.tries -= 1;
             self.cover = read_cover(&s);
         }
-        Some(Track { title, artist, cover: self.cover.clone(), playing, pos: pos.clamp(0.0, end.max(0.0)), end: end.max(0.0) })
+        Some(Track { title, artist, cover: self.cover.clone(), playing, pos: pos.clamp(0.0, end.max(0.0)), end: end.max(0.0), at: std::time::Instant::now() })
     }
 }
 

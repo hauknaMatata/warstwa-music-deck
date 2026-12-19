@@ -41,6 +41,14 @@ pub fn get_limited(url: &str, max: u64) -> Result<Vec<u8>, String> {
     resp.body_mut().with_config().limit(max).read_to_vec().map_err(|e| e.to_string())
 }
 
+/// Male pobranie (np. tekst piosenki): najwyzej 2 MB, None przy bledzie.
+pub fn fetch_small(url: &str) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    { get(url).ok().filter(|b| b.len() <= 2 * 1024 * 1024) }
+    #[cfg(not(windows))]
+    { get_limited(url, 2 * 1024 * 1024).ok() }
+}
+
 #[cfg(not(windows))]
 fn get(url: &str) -> Result<Vec<u8>, String> {
     get_limited(url, 300 * 1024 * 1024)

@@ -12,6 +12,8 @@ pub struct Track {
     pub playing: bool,
     pub pos: f64,
     pub end: f64,
+    /// Kiedy odczytano pos (do liczenia pozycji teraz, np. tekst piosenki).
+    pub at: std::time::Instant,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -27,10 +29,11 @@ pub fn texts(l: Lang) -> Texts {
 }
 
 /// (klucz w ustawieniach, nazwa PL, nazwa EN)
-pub const THEMES: [(&str, &str, &str); 8] = [
+pub const THEMES: [(&str, &str, &str); 10] = [
     ("skull", "Czaszka", "Skull"), ("neon", "Neon", "Neon"), ("retro", "Retro", "Retro"),
-    ("vinyl", "Winyl", "Vinyl"), ("minimal", "Minimal biały", "Minimal white"), ("minimal_dark", "Minimal czarny", "Minimal black"),
+    ("vinyl", "Winyl", "Vinyl"), ("minimal", "Biały", "White"), ("minimal_dark", "Czarny", "Black"),
     ("blue", "Niebieski", "Blue"), ("claude", "Claude", "Claude"),
+    ("ipod", "iPod", "iPod"), ("lyrics", "Tekst", "Lyrics"),
 ];
 pub const DEFAULT: &str = "skull";
 
@@ -60,6 +63,9 @@ pub const VINYL_ARM: (u16, u16, u16, u16) = (144, 0, 152, 168);
 /// Czy motyw ma animacje (wtedy klatki wysylamy czesciej).
 pub fn animated(theme: &str) -> bool { theme == "vinyl" }
 
+/// Motywy z tekstem piosenki: obraz zmienia sie w rytm utworu, wiec deck odswiezamy co 0,1 s.
+pub fn live(theme: &str) -> bool { matches!(theme, "ipod" | "lyrics") }
+
 pub fn render(theme: &str, st: Option<&Track>, lang: Lang, anim: &Anim) -> Canvas {
     match theme {
         "neon" => neon(st, lang),
@@ -69,6 +75,7 @@ pub fn render(theme: &str, st: Option<&Track>, lang: Lang, anim: &Anim) -> Canva
         "retro" => retro(st, lang),
         "vinyl" => vinyl(st, lang, anim),
         "claude" => crate::claude::render(st, lang),
+        "ipod" | "lyrics" => crate::lyrics::render(theme, st, lang),
         _ => skull(st, lang),
     }
 }

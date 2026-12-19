@@ -141,7 +141,7 @@ impl App {
         self.animating = self.anim.step(playing, self.anim_at.elapsed().as_secs_f32()) && themes::animated(&theme);
         self.anim_at = Instant::now();
         let key = (ver, theme.clone(), lang, if themes::animated(&theme) { self.anim } else { themes::Anim::default() });
-        if key != self.preview_key || theme == "claude" {   // Claude: scena zalezy od czasu i stanu Claude
+        if key != self.preview_key || theme == "claude" || themes::live(&theme) {   // Claude: scena zalezy od czasu i stanu Claude
             self.preview.set(rgb(&themes::render(&theme, track.as_ref(), lang, &self.anim).to_rgb()), TextureOptions::LINEAR);
             self.preview_key = key;
         }
@@ -333,10 +333,10 @@ impl eframe::App for App {
         // ---- motywy ----
         let x0 = 508.0;
         label(&p, o.x + x0, o.y + 80.0, tr(lang, "MOTYW EKRANU", "SCREEN THEME"), pal.muted);
-        let (cw, gap) = (89.5, 10.0);              // 4 kolumny na szerokosci 388 px
+        let (cw, gap) = (71.2, 8.0);               // 5 kolumn na szerokosci 388 px
         let th = cw * 240.0 / 296.0;               // proporcje ekranu decka
         for (i, (k, pl, en)) in THEMES.iter().enumerate() {
-            let r = Rect::from_min_size(at(x0 + (i % 4) as f32 * (cw + gap), 104.0 + (i / 4) as f32 * (th + 28.0 + 14.0)), vec2(cw, th + 28.0));
+            let r = Rect::from_min_size(at(x0 + (i % 5) as f32 * (cw + gap), 104.0 + (i / 5) as f32 * (th + 26.0 + 10.0)), vec2(cw, th + 26.0));
             let resp = ui.interact(r, Id::new(("theme", *k)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             let sel = theme == *k;
             p.rect_filled(r, 12.0, if resp.hovered() && !sel { pal.hover } else { pal.panel });
@@ -346,13 +346,13 @@ impl eframe::App for App {
             let border = if sel { Stroke::new(2.0, pal.accent) } else if resp.hovered() { Stroke::new(1.5, pal.muted) } else { card_stroke };
             p.rect_stroke(r, 12.0, border, StrokeKind::Inside);
             let name = if lang == Lang::Pl { *pl } else { *en };
-            p.text(pos2(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, name,
-                   if sel { font("bold", 12.0) } else { FontId::proportional(12.0) }, if sel { pal.accent } else { pal.text });
+            p.text(pos2(r.center().x, r.bottom() - 13.0), Align2::CENTER_CENTER, name,
+                   if sel { font("bold", 11.5) } else { FontId::proportional(11.5) }, if sel { pal.accent } else { pal.text });
             if resp.clicked() { crate::set_theme(&self.state, k); }
         }
 
         // ---- plan Claude: limity z paska stanu Claude Code ----
-        let row = Rect::from_min_size(at(x0, 330.0), vec2(388.0, 48.0));
+        let row = Rect::from_min_size(at(x0, 302.0), vec2(388.0, 48.0));
         let resp = ui.interact(row, Id::new("claude"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
         p.rect_filled(row, 12.0, if resp.hovered() { pal.hover } else { pal.panel });
         p.rect_stroke(row, 12.0, card_stroke, StrokeKind::Inside);
