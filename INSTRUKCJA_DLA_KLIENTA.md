@@ -62,7 +62,9 @@ W menu języka **środkowy** klawisz przełącza Polski / English. Przytrzymaj z
   - **Winyl**: płyta kręci się, a igła najeżdża na nią przy odtwarzaniu,
   - **Minimal biały**,
   - **Minimal czarny**,
-  - **Niebieski**.
+  - **Niebieski**,
+  - **Claude**: maskotka Claude Code pokazuje, czy Claude pracuje, odpoczywa (wędkuje albo pije kawę) czy śpi, a pod nią gra muzyka.
+- **Połącz plan Claude**: na motywie Claude pokazuje zużycie limitów planu Pro/Max (5 h i tydzień). Dane przychodzą z Claude Code w terminalu, po pierwszej wiadomości. Jeśli masz już własny pasek stanu w Claude Code, aplikacja go nie nadpisze.
 - **Język**: Polski / English, na decku i w aplikacji.
 - **Wygląd aplikacji**: Ciemny / Jasny.
 - **Uruchamiaj razem z Windows**: aplikacja startuje sama, schowana obok zegara.
@@ -154,6 +156,8 @@ Aktualizacja jest bezpieczna: deck przyjmuje tylko kompletny, sprawdzony plik. J
   - Minimal white
   - Minimal black
   - Blue
+  - Claude: the Claude Code mascot shows whether Claude is working, resting (fishing or having coffee) or asleep, with music below.
+- **Connect Claude plan**: shows your Pro/Max plan limits (5 h and week) on the Claude theme. Data comes from Claude Code in the terminal after your first message.
 - Language, light/dark look, start with Windows.
 - Closing the window keeps the app next to the clock. Use **Quit** in the tray icon menu to exit.
 
