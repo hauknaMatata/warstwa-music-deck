@@ -2,12 +2,21 @@ name: build
 on:
   push:
   workflow_dispatch:
+    inputs:
+      require_signing:
+        description: "Wymagaj podpisu (bez podpisu build konczy sie bledem)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   app:
     runs-on: windows-latest
-    env:
-      HAS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
+    permissions:
+      contents: read
+      id-token: write          # logowanie do Azure przez OIDC (bez hasla zapisanego w GitHub)
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -46,22 +55,77 @@ jobs:
             if ($p.HasExited) { Write-Host "apka zakonczyla sie: $($p.ExitCode)" } else { Stop-Process $p; Start-Sleep 2 }
           }
           Get-Content "$cfg\warstwa.log" -ErrorAction SilentlyContinue
-      # Podpis cyfrowy (Azure Trusted Signing) - dziala, gdy w repo sa ustawione sekrety AZURE_*
-      - name: Podpis apki
-        if: env.HAS_SIGNING == 'true'
-        uses: azure/trusted-signing-action@v0
+      # ---- Podpis cyfrowy: Microsoft Artifact Signing (dawniej Azure Trusted Signing) ----
+      # Podpisujemy tylko buildy z gałęzi main (z nich robimy wydania). Konfiguracja: docs/PODPIS_CYFROWY.md
+      - name: Sprawdz konfiguracje podpisu
+        id: signing
+        shell: pwsh
+        env:
+          TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+          SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_CERT_PROFILE }}
+          REQUIRE: ${{ vars.REQUIRE_SIGNING == 'true' || inputs.require_signing == true }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          $names = 'TENANT', 'CLIENT', 'SUBSCRIPTION', 'ENDPOINT', 'ACCOUNT', 'PROFILE'
+          $set = @($names | Where-Object { [Environment]::GetEnvironmentVariable($_) })
+          $sign = $false
+          if ($set.Count -gt 0 -and $set.Count -lt $names.Count) {
+            $missing = ($names | Where-Object { $_ -notin $set }) -join ', '
+            Write-Output "::error::Podpis skonfigurowany tylko czesciowo. Brakuje: $missing (zobacz docs/PODPIS_CYFROWY.md)"
+            exit 1
+          }
+          if ($set.Count -eq 0) {
+            $why = 'brak konfiguracji Artifact Signing (sekrety AZURE_* i zmienne AZURE_SIGNING_*)'
+          } elseif ($env:ON_MAIN -ne 'true') {
+            $why = 'to nie jest galaz main (podpisujemy tylko buildy do wydania)'
+          } else {
+            $sign = $true
+          }
+          if (-not $sign) {
+            if ($env:REQUIRE -eq 'true') {
+              Write-Output "::error::Wymagany podpis, ale nie mozna podpisac: $why"
+              exit 1
+            }
+            Write-Output "::warning::Pliki EXE beda NIEPODPISANE: $why"
+            "## ⚠️ Pliki NIEPODPISANE`n`nPowod: $why." >> $env:GITHUB_STEP_SUMMARY
+          }
+          "sign=$($sign.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+      - name: Logowanie do Azure (OIDC)
+        if: steps.signing.outputs.sign == 'true'
+        uses: azure/login@v3
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
-          files-folder: ${{ github.workspace }}\dist-ci
-          files-folder-filter: exe
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Podpis apki
+        if: steps.signing.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERT_PROFILE }}
+          files: ${{ github.workspace }}\dist-ci\Warstwa Music Deck.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Weryfikacja podpisu apki
+        if: steps.signing.outputs.sign == 'true'
+        shell: pwsh
+        run: ./installer/verify-signature.ps1 "dist-ci\Warstwa Music Deck.exe"
       - name: Paczka MSIX (Sklep Microsoft)
         shell: pwsh
         env:
@@ -93,20 +157,41 @@ jobs:
           & $iscc "/DAppVersion=$ver" installer\warstwa.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Podpis instalatora
-        if: env.HAS_SIGNING == 'true'
-        uses: azure/trusted-signing-action@v0
+        if: steps.signing.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@v2
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
-          files-folder: ${{ github.workspace }}\dist-ci\installer
-          files-folder-filter: exe
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERT_PROFILE }}
+          files: ${{ github.workspace }}\dist-ci\installer\Warstwa_Music_Deck_Setup.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Weryfikacja podpisu instalatora
+        if: steps.signing.outputs.sign == 'true'
+        shell: pwsh
+        run: ./installer/verify-signature.ps1 "dist-ci\installer\Warstwa_Music_Deck_Setup.exe"
+      - name: Stan podpisu (podsumowanie)
+        if: always()
+        shell: pwsh
+        run: |
+          "## Podpis cyfrowy`n`n| Plik | Status | Wystawca |`n|---|---|---|" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($f in "dist-ci\Warstwa Music Deck.exe", "dist-ci\installer\Warstwa_Music_Deck_Setup.exe") {
+            if (-not (Test-Path -LiteralPath $f)) { "| $f | brak pliku | |" >> $env:GITHUB_STEP_SUMMARY; continue }
+            $sig = Get-AuthenticodeSignature -LiteralPath $f
+            Write-Output "$f : $($sig.Status)"
+            "| $f | $($sig.Status) | $($sig.SignerCertificate.Subject) |" >> $env:GITHUB_STEP_SUMMARY
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

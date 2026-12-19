@@ -55,6 +55,13 @@ def cmd_publish(a):
     # wersja na Linuksa z tego samego buildu (osobny job, osobny artefakt)
     subprocess.check_call(["gh", "run", "download", run, "-n", "warstwa-music-deck-linux", "-D", os.path.join(tmp, "linux")], cwd=ROOT)
     appimage = os.path.join(tmp, "linux", "Warstwa_Music_Deck-x86_64.AppImage")
+    status = authenticode(exe)
+    print("podpis Authenticode instalatora:", status)
+    if a.require_signed and status != "Valid":
+        shutil.rmtree(tmp, ignore_errors=True)
+        sys.exit("NIE wydaje: instalator nie ma poprawnego podpisu Authenticode (%s). Zobacz docs/PODPIS_CYFROWY.md" % status)
+    if status != "Valid":
+        print("UWAGA: wydanie bedzie NIEPODPISANE (Authenticode). Windows moze ostrzegac uzytkownikow.")
     files = []
     for f in (exe, appimage):
         cmd_sign_release(argparse.Namespace(file=f))
@@ -63,6 +70,15 @@ def cmd_publish(a):
                            "--title", "Warstwa Music Deck v" + ver, "--notes", a.notes])
     shutil.rmtree(tmp, ignore_errors=True)
     print("wydano v%s - apki pokaza przycisk aktualizacji (sprawdzaja przy starcie i co godzine, same sie instaluja)" % ver)
+
+
+def authenticode(path):
+    """Status podpisu Authenticode z PowerShella (Valid, NotSigned, ...); poza Windows 'unknown'."""
+    if os.name != "nt":
+        return "unknown"
+    return subprocess.run(["powershell", "-NoProfile", "-Command",
+                           "(Get-AuthenticodeSignature -LiteralPath $env:WARSTWA_SIG_FILE).Status.ToString()"],
+                          env={**os.environ, "WARSTWA_SIG_FILE": path}, capture_output=True, text=True).stdout.strip() or "unknown"
 
 
 def load_vendor():
@@ -203,6 +219,7 @@ if __name__ == "__main__":
     p = sub.add_parser("sign-release"); p.add_argument("file")
     p = sub.add_parser("publish-firmware"); p.add_argument("--notes", default="Nowy firmware decka.")
     p = sub.add_parser("publish"); p.add_argument("--run", default=""); p.add_argument("--notes", default="Nowa wersja aplikacji.")
+    p.add_argument("--require-signed", action="store_true", help="nie wydawaj, jesli instalator nie ma poprawnego podpisu Authenticode")
     a = ap.parse_args()
     {"init": cmd_init, "provision": cmd_provision, "reflash": cmd_reflash, "selftest": lambda _: selftest(),
      "sign-release": cmd_sign_release, "publish": cmd_publish, "publish-firmware": cmd_publish_firmware}[a.cmd](a)
