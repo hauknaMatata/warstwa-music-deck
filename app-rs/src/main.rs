@@ -486,8 +486,9 @@ fn preview(path: &str) {
     // motyw Claude we wszystkich stanach: pracuje, wedkuje, kawa, spi
     let mut moods = image::RgbImage::from_pixel(4 * 306, 250, image::Rgb([60, 60, 60]));
     let scenes = [(claude::Mood::Work, 3), (claude::Mood::Rest, 0), (claude::Mood::Rest, 121), (claude::Mood::Sleep, 1)];
+    let lim = claude::Limits { five_hour: Some(23.0), week: Some(91.0) };
     for (i, (m, f)) in scenes.into_iter().enumerate() {
-        image::imageops::replace(&mut moods, &claude::render_at(Some(&demo), Lang::Pl, m, f).to_rgb(), i as i64 * 306 + 5, 5);
+        image::imageops::replace(&mut moods, &claude::render_at(Some(&demo), Lang::Pl, m, lim, f).to_rgb(), i as i64 * 306 + 5, 5);
     }
     moods.save(path.replace(".png", "_claude.png")).expect("zapis podgladu Claude");
 }
@@ -520,6 +521,7 @@ pub fn start_update(state: &State) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 2 && args[1] == "--statusline" { claude::statusline(); return; }
     if args.len() == 3 && args[1] == "--preview" { preview(&args[2]); return; }
     if args.len() == 3 && args[1] == "--installer-art" { installer_art(&args[2]); return; }
     if !single_instance() { return; }

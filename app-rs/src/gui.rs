@@ -95,6 +95,8 @@ pub struct App {
     cards_key: (u64, Lang),
     cards_at: Instant,
     autostart: bool,
+    claude_linked: bool,
+    claude_msg: Option<(String, Instant)>,
 }
 
 impl App {
@@ -123,6 +125,8 @@ impl App {
             cards_key: (u64::MAX, Lang::Pl),
             cards_at: Instant::now() - Duration::from_secs(10),
             autostart: crate::autostart_enabled(),
+            claude_linked: crate::claude::linked(),
+            claude_msg: None,
             tray, menu_lang: None, state,
         }
     }
@@ -345,6 +349,32 @@ impl eframe::App for App {
             p.text(pos2(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, name,
                    if sel { font("bold", 12.0) } else { FontId::proportional(12.0) }, if sel { pal.accent } else { pal.text });
             if resp.clicked() { crate::set_theme(&self.state, k); }
+        }
+
+        // ---- plan Claude: limity z paska stanu Claude Code ----
+        let row = Rect::from_min_size(at(x0, 330.0), vec2(388.0, 48.0));
+        let resp = ui.interact(row, Id::new("claude"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        p.rect_filled(row, 12.0, if resp.hovered() { pal.hover } else { pal.panel });
+        p.rect_stroke(row, 12.0, card_stroke, StrokeKind::Inside);
+        let (_, lim) = crate::claude::status();
+        let info = match (&self.claude_msg, self.claude_linked, lim.five_hour, lim.week) {
+            (Some((m, at)), _, _, _) if at.elapsed() < Duration::from_secs(6) => m.clone(),
+            (_, false, _, _) => tr(lang, "Połącz plan Claude (limity na decku)", "Connect Claude plan (limits on deck)").into(),
+            (_, true, None, None) => tr(lang, "Plan Claude: czekam na Claude Code…", "Claude plan: waiting for Claude Code…").into(),
+            (_, true, h, w) => {
+                let f = |p: Option<f64>| p.map(|p| format!("{p:.0}%")).unwrap_or_else(|| "–".into());
+                format!("Claude · 5 h {} · {} {}", f(h), tr(lang, "tydzień", "week"), f(w))
+            }
+        };
+        let cf = FontId::proportional(14.0);
+        p.text(pos2(row.left() + 18.0, row.center().y), Align2::LEFT_CENTER, fit(&p, &info, &cf, 300.0), cf, pal.text);
+        let sw = Rect::from_center_size(pos2(row.right() - 40.0, row.center().y), vec2(44.0, 24.0));
+        p.rect_filled(sw, 12.0, if self.claude_linked { pal.accent } else { pal.border });
+        let kx = if self.claude_linked { sw.right() - 12.0 } else { sw.left() + 12.0 };
+        p.circle_filled(pos2(kx, sw.center().y), 9.0, Color32::WHITE);
+        if resp.clicked() {
+            if let Err(e) = crate::claude::link(!self.claude_linked) { self.claude_msg = Some((e, Instant::now())); }
+            self.claude_linked = crate::claude::linked();
         }
 
         // ---- jezyk i wyglad ----
