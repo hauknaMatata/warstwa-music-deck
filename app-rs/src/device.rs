@@ -228,35 +228,10 @@ pub fn dirty(new: &[u16], old: Option<&[u16]>) -> Option<(u16, u16, u16, u16)> {
     (x0 != usize::MAX).then(|| (x0 as u16, y0 as u16, (x1 - x0 + 1) as u16, (y1 - y0 + 1) as u16))
 }
 
-/// Zmienione obszary osobno w pasach po 40 wierszy - zmiana w dwoch odleglych miejscach
-/// (np. kreca sie plyta i odlicza czas) nie wysyla calego srodka ekranu.
-pub fn dirty_rects(new: &[u16], old: Option<&[u16]>) -> Vec<(u16, u16, u16, u16)> {
-    let Some(old) = old else { return vec![(0, 0, W as u16, H as u16)] };
-    let w = W as usize;
-    (0..H as usize).step_by(40).filter_map(|y0| {
-        let y1 = (y0 + 40).min(H as usize);
-        let band = |f: &[u16]| f[y0 * w..y1 * w].to_vec();
-        let mut a = band(new);
-        let mut b = band(old);
-        a.resize(W as usize * H as usize, 0);
-        b.resize(W as usize * H as usize, 0);
-        dirty(&a, Some(&b)).map(|(x, y, rw, rh)| (x, y + y0 as u16, rw, rh))
-    }).collect()
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn dirty_rects_split() {
-        let a = vec![0u16; (W * H) as usize];
-        let mut b = a.clone();
-        b[10 * W as usize + 5] = 1;
-        b[200 * W as usize + 250] = 1;
-        assert_eq!(dirty_rects(&b, Some(&a)), vec![(5, 10, 1, 1), (250, 200, 1, 1)]);
-        assert_eq!(dirty_rects(&a, None), vec![(0, 0, W as u16, H as u16)]);
-    }
-
     #[test]
     fn dirty_rect() {
         let a = vec![0u16; (W * H) as usize];

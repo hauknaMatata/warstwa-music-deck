@@ -33,9 +33,12 @@ impl Clock {
     }
     /// raw = pozycja od systemu (bez doliczania), reported = z doliczonym czasem od jej odczytu
     fn update(&mut self, fresh: bool, raw: i64, reported: f64, playing: bool) -> f64 {
-        if fresh || raw != self.raw || self.at.is_none() {
+        // Apple Music przy pauzie/wznowieniu podaje stara pozycje sprzed kilku sekund - male cofniecie ignorujemy.
+        // shortcut: przewiniecie wstecz o mniej niz 10 s nie zostanie wychwycone, az odtwarzacz poda kolejna pozycje.
+        let stale = !fresh && self.at.is_some() && reported < self.now() && self.now() - reported < 10.0;
+        if !stale && (fresh || raw != self.raw || self.at.is_none()) {
             *self = Clock { raw, pos: reported, at: Some(std::time::Instant::now()), playing };
-        } else if playing != self.playing {
+        } else if raw != self.raw || playing != self.playing {
             *self = Clock { raw, pos: self.now(), at: Some(std::time::Instant::now()), playing };
         }
         self.now()
@@ -133,5 +136,11 @@ mod tests {
         assert!((p - r).abs() < 0.05, "{p} {r}");
         // system podal nowa pozycje (przewiniecie) - wierzymy jej
         assert!((c.update(false, 555, 42.0, true) - 42.0).abs() < 0.05);
+        // pauza ze stara pozycja (3 s wstecz) - zostajemy przy swoim czasie, bez cofania napisow
+        let p = c.update(false, 600, 39.0, false);
+        assert!((p - 42.0).abs() < 0.05, "{p}");
+        assert!((c.update(false, 600, 39.0, true) - 42.0).abs() < 0.05);
+        // przewiniecie wstecz o wiecej niz 10 s - wierzymy
+        assert!((c.update(false, 700, 5.0, true) - 5.0).abs() < 0.05);
     }
 }

@@ -137,8 +137,8 @@ pub fn ipod(st: Option<&Track>, lyr: &Lyr, pos: f64, lang: Lang) -> Canvas {
         c.text(WF / 2.0, 120.0, if lang == Lang::Pl { "nic nie gra" } else { "nothing playing" }, t(font, 26.0), grey, "mm");
         return c;
     };
-    // tekst do pokazania i ile slow juz widac
-    let (text, shown) = match lyr {
+    // tekst do pokazania i od kiedy widac kolejne slowa: slowo j wpada o start + krok * j
+    let (text, start, step) = match lyr {
         Lyr::Found(lines) => match current(lines, pos) {
             Some(i) => {
                 let l = &lines[i];
@@ -146,12 +146,11 @@ pub fn ipod(st: Option<&Track>, lyr: &Lyr, pos: f64, lang: Lang) -> Canvas {
                 let words = l.text.split_whitespace().count().max(1);
                 // slowa wpadaja po kolei przez pierwsze 70% linijki (max 3 s)
                 let span = ((next - l.t) * 0.7).clamp(0.3, 3.0);
-                let k = ((pos - l.t) / span).clamp(0.0, 1.0);
-                (if l.text.is_empty() { "\u{266A}".to_string() } else { l.text.clone() }, ((k * words as f64).ceil() as usize).max(1))
+                (if l.text.is_empty() { "\u{266A}".to_string() } else { l.text.clone() }, l.t, span / words as f64)
             }
-            None => (st.title.clone(), usize::MAX),
+            None => (st.title.clone(), f64::MIN, 0.0),
         },
-        _ => (st.title.clone(), usize::MAX),
+        _ => (st.title.clone(), f64::MIN, 0.0),
     };
     let (max_w, max_h) = (WF - 36.0, 200.0);
     let mut chosen = (t(font, 22.0), wrap(&c, &text, t(font, 22.0), max_w));
@@ -164,16 +163,16 @@ pub fn ipod(st: Option<&Track>, lyr: &Lyr, pos: f64, lang: Lang) -> Canvas {
     }
     let (tx, rows) = chosen;
     let lh = tx.px * 1.18;
-    let mut y = (H as f32 - 24.0) / 2.0 - rows.len() as f32 * lh / 2.0 + lh / 2.0;
-    let mut left = shown;
+    // jak iPod: od lewego gornego rogu, slowa stoja w miejscu i kazde sie wylania (0,25 s)
+    let mut y = 18.0 + lh / 2.0;
+    let mut j = 0.0;
     for row in &rows {
-        // wiersz ukladamy w calosci (zeby nie skakal), rysujemy tylko slowa, ktore juz padly
-        let mut x = (WF - c.text_width(row, tx)) / 2.0;
+        let mut x = 18.0;
         for w in row.split(' ') {
-            if left == 0 { break; }
-            c.text(x, y, w, tx, ink, "lm");
+            let k = ((pos - start - step * j) / 0.25).clamp(0.0, 1.0) as f32;
+            if k > 0.0 { c.text(x, y, w, tx, mix(bg, ink, k), "lm"); }
             x += c.text_width(&format!("{w} "), tx);
-            left -= 1;
+            j += 1.0;
         }
         y += lh;
     }

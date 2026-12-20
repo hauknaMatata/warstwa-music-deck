@@ -208,11 +208,10 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
             spin_speed = Some(speed);
         }
         let sent = Instant::now();
-        let mut any = false;
-        for rect in device::dirty_rects(&frame, last.as_deref()) {
-            deck.send(&frame, rect, on_event)?;
-            any = true;
-        }
+        // jeden prostokat na klatke: deck pokazuje go w calosci naraz, bez rwania na pasy
+        let rect = device::dirty(&frame, last.as_deref());
+        let any = rect.is_some();
+        if let Some(rect) = rect { deck.send(&frame, rect, on_event)?; }
         if any && themes::live(&theme) { lyrics::note_send(sent.elapsed().as_millis() as u32 + 30); }
         last = Some(frame);
         let waits = if themes::live(&theme) { 5 } else { 25 };   // tekst piosenki: co 0,1 s, reszta do 0,5 s
