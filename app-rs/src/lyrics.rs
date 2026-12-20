@@ -1,7 +1,7 @@
 //! Motywy z tekstem piosenki: "iPod" (duze niebieskie slowa na bialym ekranie, slowo po slowie) i "Tekst"
 //! (jak Apple Music: okladka po lewej, linijki po prawej, rozmyte tlo z okladki).
 //! Tekst z czasami z LRCLIB (lrclib.net, darmowa otwarta baza). Wysylamy tylko tytul, wykonawce i dlugosc utworu.
-use image::{RgbImage, imageops::FilterType};
+use image::imageops::FilterType;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -183,25 +183,26 @@ pub fn ipod(st: Option<&Track>, lyr: &Lyr, pos: f64, lang: Lang) -> Canvas {
 }
 
 // ---------------- Tekst (Apple Music) ----------------
-static BACKDROP: Mutex<Option<(String, Arc<RgbImage>, Rgb)>> = Mutex::new(None);
+static BACKDROP: Mutex<Option<(String, (Rgb, Rgb))>> = Mutex::new(None);
 
-/// Rozmyta, przyciemniona okladka na cale tlo (liczona raz na utwor) i jej sredni kolor.
-fn backdrop(st: &Track) -> Option<(Arc<RgbImage>, Rgb)> {
-    let img = st.cover.as_ref()?;
+/// Dwa przyciemnione kolory okladki (gora, dol) na gradient tla, liczone raz na utwor.
+/// Gradient zmienia sie tylko w pionie, wiec klatki dobrze sie kompresuja w drodze do decka.
+fn backdrop(st: &Track) -> (Rgb, Rgb) {
+    let Some(img) = st.cover.as_ref() else { return ((40, 40, 58), (18, 18, 26)) };
     let key = format!("{}|{}", st.artist, st.title);
     let mut b = BACKDROP.lock().unwrap();
-    if let Some((k, im, avg)) = b.as_ref() { if *k == key { return Some((im.clone(), *avg)); } }
-    let small = image::imageops::resize(img, 60, 50, FilterType::Triangle);
-    let mut big = image::imageops::resize(&image::imageops::blur(&small, 4.0), W, H, FilterType::Triangle);
-    let mut sum = [0u64; 3];
-    for p in big.pixels_mut() {
-        for j in 0..3 { p.0[j] = (p.0[j] as f32 * 0.5) as u8; sum[j] += p.0[j] as u64; }
-    }
-    let n = (W * H) as u64;
-    let avg = ((sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8);
-    let im = Arc::new(big);
-    *b = Some((key, im.clone(), avg));
-    Some((im, avg))
+    if let Some((k, c)) = b.as_ref() { if *k == key { return *c; } }
+    let small = image::imageops::resize(img, 8, 8, FilterType::Triangle);
+    let avg = |rows: std::ops::Range<u32>| {
+        let mut sum = [0u32; 3];
+        for y in rows.clone() { for x in 0..8 { for j in 0..3 { sum[j] += small.get_pixel(x, y).0[j] as u32; } } }
+        let n = rows.len() as u32 * 8;
+        let f = |v: u32| (v / n) as f32 * 0.45;
+        (f(sum[0]) as u8, f(sum[1]) as u8, f(sum[2]) as u8)
+    };
+    let c = (avg(0..4), avg(4..8));
+    *b = Some((key, c));
+    c
 }
 
 pub fn apple(st: Option<&Track>, lyr: &Lyr, pos: f64, lang: Lang) -> Canvas {
@@ -212,57 +213,53 @@ pub fn apple(st: Option<&Track>, lyr: &Lyr, pos: f64, lang: Lang) -> Canvas {
         c.text(WF / 2.0, 120.0, if lang == Lang::Pl { "nic nie gra" } else { "nothing playing" }, t(b, 18.0), (150, 150, 160), "mm");
         return c;
     };
-    let back = backdrop(st);
-    let avg = back.as_ref().map(|(_, a)| *a).unwrap_or((30, 30, 40));
-    let mut c = Canvas::new(avg);
-    if let Some((im, _)) = &back { c.paste(im, 0, 0, false); }
+    let (top, bottom) = backdrop(st);
+    let mut c = Canvas::new(top);
+    for y in 0..H { c.rect(0.0, y as f32, WF, y as f32 + 1.0, mix(top, bottom, y as f32 / H as f32)); }
+    let avg = mix(top, bottom, 0.5);
     let dim = |k: f32| mix(white, avg, k);
 
-    // lewa kolumna: okladka, tytul, wykonawca, pasek postepu
+    // naglowek: mala okladka, tytul, wykonawca, cienki pasek postepu
     match &st.cover {
-        Some(img) => c.cover(img, 12, 28, 104),
-        None => { c.rect(12.0, 28.0, 116.0, 132.0, dim(0.7)); c.text(64.0, 80.0, "\u{266A}", t("seguisym.ttf", 40.0), white, "mm"); }
+        Some(img) => c.cover(img, 10, 8, 32),
+        None => c.text(26.0, 24.0, "\u{266A}", t("seguisym.ttf", 22.0), white, "mm"),
     }
-    let s1 = c.fit(&st.title, t(b, 12.0), 106.0);
-    c.text(12.0, 148.0, &s1, t(b, 12.0), white, "lm");
-    let s2 = c.fit(&st.artist, t(r, 11.0), 106.0);
-    c.text(12.0, 164.0, &s2, t(r, 11.0), dim(0.4), "lm");
+    let s1 = c.fit(&st.title, t(b, 13.0), WF - 60.0);
+    c.text(50.0, 17.0, &s1, t(b, 13.0), white, "lm");
+    let s2 = c.fit(&st.artist, t(r, 11.0), WF - 60.0);
+    c.text(50.0, 33.0, &s2, t(r, 11.0), dim(0.4), "lm");
     if st.end > 0.0 {
         let p = (pos / st.end).clamp(0.0, 1.0) as f32;
-        c.rect(12.0, 180.0, 116.0, 182.0, dim(0.7));
-        c.rect(12.0, 180.0, 12.0 + 104.0 * p, 182.0, white);
+        c.rect(10.0, 46.0, WF - 10.0, 48.0, dim(0.75));
+        c.rect(10.0, 46.0, 10.0 + (WF - 20.0) * p, 48.0, dim(0.15));
     }
 
-    // prawa kolumna: poprzednia linijka, aktualna (jasna, gruba), nastepne coraz ciemniejsze
-    let (x, w) = (130.0, WF - 130.0 - 10.0);
+    // tekst na cala szerokosc jak w Apple Music: poprzednia linijka przygaszona, aktualna duza i jasna, dalsze coraz ciemniejsze
+    let (x, w) = (14.0, WF - 28.0);
     let Lyr::Found(lines) = lyr else {
-        c.text(x, 80.0, info(lyr, lang), t(b, 15.0), dim(0.4), "lm");
+        c.text(x, 80.0, info(lyr, lang), t(b, 16.0), dim(0.4), "lm");
         return c;
     };
     let i = current(lines, pos);
     let text_of = |j: usize| if lines[j].text.is_empty() { "\u{266A}".to_string() } else { lines[j].text.clone() };
-    let cur_t = t(b, 16.0);
-    let other_t = t(b, 14.0);
-    let start = i.unwrap_or(0);
-    let mut y = 64.0;
-    // wczesniejsza linijka nad aktualna
+    let (cur_t, other_t) = (t(b, 21.0), t(b, 17.0));
+    let mut y = 58.0;
     if let Some(prev) = i.and_then(|i| i.checked_sub(1)) {
-        let rows = wrap(&c, &text_of(prev), other_t, w);
-        let lh = other_t.px * 1.22;
-        let mut py = y - 10.0 - rows.len() as f32 * lh;
-        for row in rows { if py > -lh { c.text(x, py, &row, other_t, dim(0.65), "la"); } py += lh; }
+        if let Some(row) = wrap(&c, &text_of(prev), other_t, w).pop() {   // tylko ostatni wiersz poprzedniej
+            c.text(x, y, &row, other_t, dim(0.7), "la");
+        }
     }
-    for (n, j) in (start..lines.len()).enumerate() {
+    y += other_t.px * 1.25 + 6.0;
+    for (n, j) in (i.unwrap_or(0)..lines.len()).enumerate() {
         let is_cur = Some(j) == i;
         let tx = if is_cur { cur_t } else { other_t };
-        let col = if is_cur { white } else { dim((0.45 + n as f32 * 0.12).min(0.8)) };
-        let lh = tx.px * 1.22;
+        let col = if is_cur { white } else { dim((0.5 + n as f32 * 0.1).min(0.8)) };
         for row in wrap(&c, &text_of(j), tx, w) {
             if y > H as f32 { break; }
             c.text(x, y, &row, tx, col, "la");
-            y += lh;
+            y += tx.px * 1.2;
         }
-        y += 10.0;
+        y += 8.0;
         if y > H as f32 { break; }
     }
     c

@@ -14,7 +14,7 @@
 #include "splash.h"            // ekrany startowe PL/EN (vendor_tools/build_splash.py)
 #include <Update.h>
 
-#define FW_VERSION "1.2.0"     // podnies przy kazdym wydaniu (vendor_tool.py publish-firmware)
+#define FW_VERSION "1.3.0"     // podnies przy kazdym wydaniu (vendor_tool.py publish-firmware)
 
 #define TFT_CS   5             // SCL=18, SDA=23 (sprzetowe SPI)
 #define TFT_DC   16
@@ -286,6 +286,44 @@ void receiveFrame() {
   if (draw && armW && x < armX + armW && armX < x + w && y < armY + armH && armY < y + h) drawArm();
 }
 
+// Klatka skompresowana: pary (ile, kolor). Plaskie tlo = kilka razy mniej bajtow przez kabel.
+void receiveRle() {
+  uint16_t r[4]; uint32_t pairs;
+  if (!readExact((uint8_t *)r, 8) || !readExact((uint8_t *)&pairs, 4)) return;
+  int x = r[0], y = r[1], w = r[2], h = r[3];
+  bool ok = w > 0 && h > 0 && x + w <= W && y + h <= H;   // zle wymiary: dane odbieramy (apka czeka na 'K'), nie rysujemy
+  bool draw = ok && !menuOpen;
+  bool buffered = draw && frameBuffer();
+  if (draw && !buffered) { tft.startWrite(); tft.setAddrWindow(x, y, w, h); }
+  int32_t total = (int32_t)w * h, at = 0;
+  bool whole = true;
+  while (pairs > 0) {
+    int n = min((uint32_t)(CHUNK / 2), pairs);
+    if (!readExact((uint8_t *)buf, n * 4)) { whole = false; break; }
+    for (int i = 0; i < n; i++) {
+      int32_t cnt = min((int32_t)buf[2 * i], total - at);
+      uint16_t c = buf[2 * i + 1];
+      if (buffered) {
+        for (int32_t k = 0; k < cnt;) {
+          int s = (at + k) / SEG_PX, o = (at + k) % SEG_PX, m = min(cnt - k, (int32_t)(SEG_PX - o));
+          for (int q = 0; q < m; q++) seg[s][o + q] = c;
+          k += m;
+        }
+      } else if (draw && cnt > 0) tft.writeColor(c, cnt);
+      at += cnt;
+    }
+    pairs -= n;
+    Serial.write('K');
+  }
+  if (buffered && whole && at == total) {
+    tft.startWrite(); tft.setAddrWindow(x, y, w, h);
+    for (int32_t done = 0; done < at; done += SEG_PX) tft.writePixels(seg[done / SEG_PX], min((int32_t)SEG_PX, at - done));
+    tft.endWrite();
+  } else if (draw && !buffered) tft.endWrite();
+  if (draw && spinD && x < spinX + spinD && spinX < x + w && y < spinY + spinD && spinY < y + h) drawSpin();
+  if (draw && armW && x < armX + armW && armX < x + w && y < armY + armH && armY < y + h) drawArm();
+}
+
 // RGB565 (bajty jak z apki) -> skladowe i z powrotem, do wygladzania obrotu
 static inline void unpack(uint16_t c, int &r, int &g, int &b) { r = c >> 11; g = (c >> 5) & 63; b = c & 31; }
 
@@ -444,6 +482,7 @@ void loop() {
     uint8_t c;
     if (!readExact(&c, 1)) return;
     if (c == 'F') receiveFrame();
+    else if (c == 'Z') receiveRle();
     else if (c == 'R') receiveSpin();
     else if (c == 'M') receiveArm();
     else if (c == 'S') { int16_t v; if (readExact((uint8_t *)&v, 2)) spinSpeed = v; }

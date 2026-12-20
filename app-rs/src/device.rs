@@ -59,6 +59,7 @@ pub fn candidate_ports() -> Vec<String> {
 pub struct Deck {
     port: Box<dyn SerialPort>,
     pub device_id: String,
+    pub rle: bool,                 // firmware >= 1.3.0 przyjmuje klatki skompresowane ("WZ")
 }
 
 impl Deck {
@@ -70,7 +71,7 @@ impl Deck {
         port.write_request_to_send(false)?;
         std::thread::sleep(Duration::from_secs(3));
         port.clear(serialport::ClearBuffer::Input)?;
-        let mut d = Deck { port, device_id: String::new() };
+        let mut d = Deck { port, device_id: String::new(), rle: false };
         d.authenticate(vendor_pub, on_event)?;
         Ok(d)
     }
@@ -123,6 +124,15 @@ impl Deck {
         for row in y..y + h {
             let start = row as usize * W as usize + x as usize;
             for px in &frame[start..start + w as usize] { data.extend_from_slice(&px.to_le_bytes()); }
+        }
+        if self.rle {
+            let packed = rle(&data);
+            if packed.len() < data.len() {   // plaskie tlo = kilka razy mniej bajtow przez kabel
+                let mut head = b"WZ".to_vec();
+                for v in [x, y, w, h] { head.extend_from_slice(&v.to_le_bytes()); }
+                head.extend_from_slice(&((packed.len() / 4) as u32).to_le_bytes());
+                return self.send_pixels(&head, &packed, on_event);
+            }
         }
         let mut head = b"WF".to_vec();
         for v in [x, y, w, h] { head.extend_from_slice(&v.to_le_bytes()); }
@@ -229,9 +239,28 @@ pub fn dirty(new: &[u16], old: Option<&[u16]>) -> Option<(u16, u16, u16, u16)> {
 }
 
 
+/// Piksele (RGB565 LE) -> pary (ile u16 LE, kolor u16 LE).
+fn rle(px: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut it = px.chunks_exact(2).map(|p| [p[0], p[1]]).peekable();
+    while let Some(c) = it.next() {
+        let mut n: u16 = 1;
+        while n < u16::MAX && it.peek() == Some(&c) { it.next(); n += 1; }
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rle_pairs() {
+        let px: Vec<u8> = [7u16, 7, 7, 9].iter().flat_map(|p| p.to_le_bytes()).collect();
+        assert_eq!(rle(&px), vec![3, 0, 7, 0, 1, 0, 9, 0]);
+    }
     #[test]
     fn dirty_rect() {
         let a = vec![0u16; (W * H) as usize];

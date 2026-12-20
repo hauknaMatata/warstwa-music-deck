@@ -165,6 +165,7 @@ fn session(state: &State, deck: &mut Deck, on_event: &mut dyn FnMut(Event)) -> R
     deck.set_language(en)?;
     let fw = deck.firmware_version(on_event)?;
     log(&format!("firmware decka: {}", fw.as_deref().unwrap_or("stary")));
+    deck.rle = fw.as_deref().is_some_and(|v| !update::newer("1.3.0", v));
     state.lock().unwrap().deck_fw = fw;
     let mut last: Option<Vec<u16>> = None;
     let mut arm_bg: Option<Vec<u16>> = None;     // tlo ramienia, ktore ma deck
